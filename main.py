@@ -5,7 +5,7 @@ import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from agent import chat
 
@@ -22,15 +22,27 @@ app.add_middleware(
 )
 
 
+class Pin(BaseModel):
+    lat: float
+    lng: float
+
+
 class ChatRequest(BaseModel):
     thread_id: str
     message: str
+    pin: Pin
+    radius: int = Field(gt=0, le=2000)
 
 
 @app.post("/chat")
 def chat_api(request: ChatRequest):
     try:
-        return {"reply": chat(request.thread_id, request.message)}
+        return chat(
+            request.thread_id,
+            request.message,
+            request.pin.model_dump(),
+            request.radius,
+        )
     except Exception:
         logging.exception("agent 실행 실패")
         raise HTTPException(status_code=503, detail="AI 응답에 실패했습니다.")

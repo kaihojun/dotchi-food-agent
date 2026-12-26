@@ -8,19 +8,21 @@ import {
   Map,
   type MapMouseEvent,
 } from "@vis.gl/react-google-maps";
-import ChatPanel from "@/components/ChatPanel";
+import ChatPanel, { type Pin, type Place } from "@/components/ChatPanel";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const RADIUS_OPTIONS = [300, 500, 1000];
 const SHINJUKU = { lat: 35.6896, lng: 139.7006 };
 
 export default function Home() {
-  const [pin, setPin] = useState(SHINJUKU);
+  const [pin, setPin] = useState<Pin>(SHINJUKU);
   const [radius, setRadius] = useState(500);
+  const [places, setPlaces] = useState<Place[]>([]);
 
   function handleClick(event: MapMouseEvent) {
     if (event.detail.latLng) {
       setPin(event.detail.latLng);
+      setPlaces([]);
     }
   }
 
@@ -35,6 +37,13 @@ export default function Home() {
             onClick={handleClick}
           >
             <AdvancedMarker position={pin} />
+            {places.map((place) => (
+              <AdvancedMarker key={place.name} position={place}>
+                <div className="rounded-full bg-black px-3 py-1 text-sm font-bold text-white shadow">
+                  {place.name} ★{place.rating}
+                </div>
+              </AdvancedMarker>
+            ))}
             <Circle
               center={pin}
               radius={radius}
@@ -61,7 +70,7 @@ export default function Home() {
         </div>
       </div>
       <aside className="h-1/2 md:h-full md:w-96">
-        <ChatPanel />
+        <ChatPanel pin={pin} radius={radius} onPlaces={setPlaces} />
       </aside>
     </main>
   );

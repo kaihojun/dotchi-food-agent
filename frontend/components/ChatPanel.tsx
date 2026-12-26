@@ -9,10 +9,24 @@ type Message = {
   text: string;
 };
 
-export default function ChatPanel() {
+export type Pin = { lat: number; lng: number };
+
+export type Place = Pin & {
+  name: string;
+  rating: number;
+  distance_m: number;
+};
+
+type Props = {
+  pin: Pin;
+  radius: number;
+  onPlaces: (places: Place[]) => void;
+};
+
+export default function ChatPanel({ pin, radius, onPlaces }: Props) {
   const threadId = useRef("");
   const [messages, setMessages] = useState<Message[]>([
-    { role: "dotchi", text: "무엇을 먹고 싶은지 알려주세요!" },
+    { role: "dotchi", text: "지도에 핀을 찍고, 무엇을 먹고 싶은지 알려주세요!" },
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
@@ -36,12 +50,18 @@ export default function ChatPanel() {
       const response = await fetch(`${API_URL}/chat`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ thread_id: threadId.current, message: text }),
+        body: JSON.stringify({
+          thread_id: threadId.current,
+          message: text,
+          pin,
+          radius,
+        }),
       });
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
-      const data: { reply: string } = await response.json();
+      const data: { reply: string; places: Place[] } = await response.json();
       addMessage({ role: "dotchi", text: data.reply });
+      onPlaces(data.places);
     } catch {
       addMessage({
         role: "dotchi",
