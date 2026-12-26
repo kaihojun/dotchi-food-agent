@@ -49,7 +49,7 @@ def parse_places(data: dict) -> list[dict]:
             "name": place["attribution"]["title"].removesuffix(" - Google Maps"),
             "rating": float(rating[1]) if rating else None,
             "reviews": int(rating[2].replace(",", "")) if rating else None,
-            "description": description,
+            "description": re.sub(r"\s*\[\d+\]", "", description),
             "lat": place["location"]["latitude"],
             "lng": place["location"]["longitude"],
             "url": place["googleMapsLinks"]["placeUrl"],

@@ -24,9 +24,15 @@ type Props = {
   pin: Pin;
   radius: number;
   onPlaces: (places: Place[]) => void;
+  onSelectPlace: (place: Place) => void;
 };
 
-export default function ChatPanel({ pin, radius, onPlaces }: Props) {
+export default function ChatPanel({
+  pin,
+  radius,
+  onPlaces,
+  onSelectPlace,
+}: Props) {
   const threadId = useRef("");
   const [messages, setMessages] = useState<Message[]>([
     { role: "dotchi", text: "지도에 핀을 찍고, 무엇을 먹고 싶은지 알려주세요!" },
@@ -91,9 +97,9 @@ export default function ChatPanel({ pin, radius, onPlaces }: Props) {
           >
             <p>{message.text}</p>
             {message.places && message.places.length > 0 && (
-              <ul className="mt-3 border-t pt-2 text-sm">
+              <ol className="mt-3 list-inside list-decimal border-t pt-2 text-sm">
                 {message.places.map((place) => (
-                  <li key={place.id}>
+                  <li key={place.id} className="mt-1">
                     <a
                       href={place.url}
                       target="_blank"
@@ -102,9 +108,15 @@ export default function ChatPanel({ pin, radius, onPlaces }: Props) {
                     >
                       {place.name} - Google Maps
                     </a>
+                    <button
+                      onClick={() => onSelectPlace(place)}
+                      className="ml-2 rounded bg-white px-2 py-0.5 shadow"
+                    >
+                      정보 보기
+                    </button>
                   </li>
                 ))}
-              </ul>
+              </ol>
             )}
           </div>
         ))}

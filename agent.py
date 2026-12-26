@@ -1,5 +1,7 @@
 import math
 import operator
+import re
+from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
 from dotenv import load_dotenv
@@ -23,18 +25,35 @@ RULES = """너는 일본 맛집 추천 agent다.
 [순서]
 1. 사용자는 지도에 핀을 찍어 위치를 정했다. 지역은 묻지 않는다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
-3. 결과가 부족하다고 하면, 알려준 반경으로 넓혀 다시 검색한다.
-4. 후보들의 차이를 비교해 ask_user로 취향을 한 번 묻는다. 각 선택의 장점과 단점을 함께 말한다. 이미 말한 취향은 묻지 않는다. (예: 줄은 길지만 별점 4.5인 곳, 별점 4.3이고 바로 입장하는 곳)
-5. 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
+3. 검색 결과의 상태가 "부족"이고 다음 반경이 있으면, 그 반경으로 다시 검색한다. 최대 반경까지 검색했으면 찾은 후보만으로 답하고, 없으면 없다고 말한다.
+4. 후보가 2곳 이상이면 차이를 비교해 ask_user로 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
+5. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
+
+[영업시간]
+- 방문 날짜를 말하지 않았으면 오늘 가는 것으로 본다.
+- 방문하는 날의 영업시간만 말한다. [Exception]에 그 날짜가 있으면 평소 시간 대신 그 시간을 말한다.
+- 방문하는 날에 쉬는 가게는 추천하지 않는다.
+- 앞으로 7일 안에 [Exception]이 있으면 "12월 31일은 밤 10시까지"처럼 짧게 덧붙인다.
+- 시간은 "오전 11시~다음 날 오전 7시"처럼 한국어로 쓴다.
+- "연중무휴"라고 쓰지 않는다.
+
+[답변 모양]
+- 비교 질문: ask_user의 question 안에 후보 2~3곳의 이름과 비교를 반드시 넣는다. 가게마다 두 줄 이내로 별점, 거리, 가장 큰 차이만 쓰고, 마지막 줄에 한 문장으로 묻는다.
+- 최종 추천: 전체 다섯 줄 이내로 쓴다.
+- 별표나 # 같은 꾸밈 기호는 쓰지 않는다.
 
 [지킬 것]
 - 사용자에게 묻는 말은 반드시 ask_user 도구로만 한다. 답변 글에는 질문을 쓰지 않는다.
 - 검색 결과에 적힌 내용만 쓴다. 적힌 내용에서 추측한 말도 쓰지 않는다. (예: "바로 입장"을 "회전율이 좋다"로 바꾸지 않는다)
-- 가게 이름은 검색 결과에 적힌 그대로 쓴다.
+- 가게 이름은 검색 결과의 name에 적힌 그대로 쓰고, 바로 뒤에 no를 대괄호로 붙인다. (예: 가게이름 [1])
+- 이름이나 설명으로 보아 같은 체인이면 한 곳만 비교에 넣는다.
 - 사용자가 고른 반경 밖의 가게를 추천할 때는 반경 밖이라고 알린다.
 - 핀 위치가 지난 검색과 달라졌으면 다시 검색한다.
-- 줄이나 가격 정보가 없는 가게는 "정보 없음"이라고 쓴다.
-- 별표나 # 같은 꾸밈 기호 없이 짧은 글로 답한다."""
+- 사용자가 물어본 정보가 검색 결과에 없으면 "정보 없음"이라고 쓴다.
+- 검색 과정이나 내부 안내는 답변에 쓰지 않는다."""
+
+JAPAN_TIME = timezone(timedelta(hours=9))
+WEEKDAYS = "월화수목금토일"
 
 
 class State(MessagesState):
@@ -72,7 +91,13 @@ def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Comman
             continue
         if place["id"] in found_ids:
             continue
-        new.append({**place, "food": food, "searched_from": pin, "distance_m": distance})
+        new.append({
+            "no": len(runtime.state["candidates"]) + len(new) + 1,
+            **place,
+            "food": food,
+            "searched_from": pin,
+            "distance_m": distance,
+        })
 
     total = found + new
     if len(total) >= MIN_CANDIDATES:
@@ -107,13 +132,19 @@ llm = ChatAnthropic(
     timeout=30,
     max_retries=2,
 )
-llm_with_tools = llm.bind_tools(tools)
+llm_with_tools = llm.bind_tools(tools, parallel_tool_calls=False)
 
 
 def agent(state: State):
-    location = f"\n\n[현재 위치]\n핀: {state['pin']}, 사용자가 고른 반경: {state['radius']}m"
+    now = datetime.now(JAPAN_TIME)
+    current = f"""
+
+[현재 상황]
+일본 현재 시각: {now:%Y-%m-%d %H:%M} ({WEEKDAYS[now.weekday()]}요일)
+핀: {state['pin']}
+사용자가 고른 반경: {state['radius']}m"""
     response = llm_with_tools.invoke(
-        [SystemMessage(RULES + location)] + state["messages"]
+        [SystemMessage(RULES + current)] + state["messages"]
     )
     return {"messages": [response]}
 
@@ -144,18 +175,17 @@ def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
     else:
         reply = result["messages"][-1].text
 
-    # 답변에 이름이 나온 가게만 화면에 보낸다 (지도 이름표, 출처 링크용)
-    places = {
-        p["id"]: {
-            "id": p["id"],
-            "name": p["name"],
-            "rating": p["rating"],
-            "distance_m": p["distance_m"],
-            "lat": p["lat"],
-            "lng": p["lng"],
-            "url": p["url"],
-        }
-        for p in result.get("candidates", [])
-        if p["searched_from"] == pin and p["name"] in reply
-    }
-    return {"reply": reply, "places": list(places.values())}
+    # 답변에 나온 순서대로 가게를 고르고, 화면용 번호 1, 2, 3을 붙인다
+    by_no = {p["no"]: p for p in result.get("candidates", [])}
+    order = []
+    for n in re.findall(r"\[(\d+)\]", reply):
+        if int(n) in by_no and int(n) not in order:
+            order.append(int(n))
+
+    def to_label(match: re.Match) -> str:
+        no = int(match[1])
+        return f" ({order.index(no) + 1})" if no in order else ""
+
+    keys = ["id", "name", "rating", "distance_m", "lat", "lng", "url"]
+    places = [{key: by_no[no][key] for key in keys} for no in order]
+    return {"reply": re.sub(r"\s*\[(\d+)\]", to_label, reply), "places": places}
