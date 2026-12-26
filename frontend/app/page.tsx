@@ -38,9 +38,10 @@ export default function Home() {
           >
             <AdvancedMarker position={pin} />
             {places.map((place) => (
-              <AdvancedMarker key={place.name} position={place}>
+              <AdvancedMarker key={place.id} position={place}>
                 <div className="rounded-full bg-black px-3 py-1 text-sm font-bold text-white shadow">
-                  {place.name} ★{place.rating}
+                  {place.name}
+                  {place.rating !== null && ` ★${place.rating}`}
                 </div>
               </AdvancedMarker>
             ))}

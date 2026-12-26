@@ -3,27 +3,20 @@ import operator
 from typing import Annotated
 
 from dotenv import load_dotenv
+from langchain_anthropic import ChatAnthropic
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 from langchain_core.tools import tool
-from langchain_google_genai import ChatGoogleGenerativeAI
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, ToolRuntime, tools_condition
 from langgraph.types import Command, interrupt
 
+from places import find_places
+
 load_dotenv()
 
 MAX_RADIUS = 2000
-
-# 연습용 가짜 가게 (신주쿠역 주변의 아부라소바 가게라고 가정)
-FAKE_PLACES = [
-    {"name": "멘야A 본점", "chain": "멘야A", "rating": 4.5, "reviews": 300, "note": "줄이 김", "lat": 35.6932, "lng": 139.7006},
-    {"name": "멘야A 2호점", "chain": "멘야A", "rating": 4.4, "reviews": 20, "note": "정보 없음", "lat": 35.6896, "lng": 139.6940},
-    {"name": "소바B", "chain": "소바B", "rating": 4.3, "reviews": 700, "note": "바로 입장", "lat": 35.6896, "lng": 139.7039},
-    {"name": "라멘C", "chain": "라멘C", "rating": 2.7, "reviews": 180, "note": "정보 없음", "lat": 35.6878, "lng": 139.7006},
-    {"name": "아부라D", "chain": "아부라D", "rating": 4.2, "reviews": 250, "note": "매운맛", "lat": 35.6977, "lng": 139.7006},
-    {"name": "멘E", "chain": "멘E", "rating": 4.0, "reviews": 90, "note": "줄 없음", "lat": 35.6975, "lng": 139.7030},
-]
+MIN_CANDIDATES = 2
 
 RULES = """너는 일본 맛집 추천 agent다.
 
@@ -68,28 +61,30 @@ def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Comman
         p for p in runtime.state["candidates"]
         if p["food"] == food and p["searched_from"] == pin
     ]
-    seen_chains = {place["chain"] for place in found}
+    found_ids = {place["id"] for place in found}
     new = []
 
-    for place in FAKE_PLACES:
+    for place in find_places(food, pin, radius_m):
         distance = distance_m(pin, place)
         if distance > radius_m:
             continue
-        if place["rating"] < 3.5:
+        if place["rating"] is not None and place["rating"] < 3.5:
             continue
-        if place["chain"] in seen_chains:
+        if place["id"] in found_ids:
             continue
-        seen_chains.add(place["chain"])
         new.append({**place, "food": food, "searched_from": pin, "distance_m": distance})
 
     total = found + new
-    result = f"핀 {pin}에서 {radius_m}m 안의 새 후보: {new}\n지금까지 모은 후보: 총 {len(total)}곳"
-    if len(total) >= 3:
-        result += "\n충분하다. 더 검색하지 말고 ask_user로 취향을 물어라."
+    if len(total) >= MIN_CANDIDATES:
+        status = "충분"
     elif radius_m < MAX_RADIUS:
-        result += f"\n아직 부족하다. radius_m을 {min(radius_m * 2, MAX_RADIUS)}으로 넓혀 다시 검색해라."
+        status = f"부족, 다음 반경: {min(radius_m * 2, MAX_RADIUS)}m"
     else:
-        result += "\n더 넓힐 수 없다. 찾은 후보만으로 답하고, 없으면 없다고 말해라."
+        status = "부족, 최대 반경까지 검색함"
+    result = (
+        f"검색 반경: {radius_m}m\n새 후보: {new}\n"
+        f"지금까지 모은 후보: 총 {len(total)}곳\n상태: {status}"
+    )
 
     return Command(update={
         "candidates": new,
@@ -106,14 +101,13 @@ def ask_user(question: str) -> str:
 tools = [search_restaurants, ask_user]
 
 
-def make_llm(model_name: str):
-    llm = ChatGoogleGenerativeAI(model=model_name, timeout=30, max_retries=1)
-    return llm.bind_tools(tools)
-
-
-llm_with_tools = make_llm("gemini-3.1-flash-lite").with_fallbacks(
-    [make_llm("gemini-3.5-flash-lite"), make_llm("gemini-3.8-flash")]
+llm = ChatAnthropic(
+    model="claude-haiku-5-5",
+    max_tokens=2000,
+    timeout=30,
+    max_retries=2,
 )
+llm_with_tools = llm.bind_tools(tools)
 
 
 def agent(state: State):
@@ -146,11 +140,22 @@ def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
         )
 
     if "__interrupt__" in result:
-        return {"reply": result["__interrupt__"][0].value, "places": []}
+        reply = result["__interrupt__"][0].value
+    else:
+        reply = result["messages"][-1].text
 
-    reply = result["messages"][-1].text
+    # 답변에 이름이 나온 가게만 화면에 보낸다 (지도 이름표, 출처 링크용)
     places = {
-        p["name"]: p for p in result["candidates"]
+        p["id"]: {
+            "id": p["id"],
+            "name": p["name"],
+            "rating": p["rating"],
+            "distance_m": p["distance_m"],
+            "lat": p["lat"],
+            "lng": p["lng"],
+            "url": p["url"],
+        }
+        for p in result.get("candidates", [])
         if p["searched_from"] == pin and p["name"] in reply
     }
     return {"reply": reply, "places": list(places.values())}

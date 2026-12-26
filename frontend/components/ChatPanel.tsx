@@ -4,17 +4,20 @@ import { useRef, useState, type FormEvent } from "react";
 
 const API_URL = "http://127.0.0.1:8000";
 
-type Message = {
-  role: "user" | "dotchi";
-  text: string;
-};
-
 export type Pin = { lat: number; lng: number };
 
 export type Place = Pin & {
+  id: string;
   name: string;
-  rating: number;
+  rating: number | null;
   distance_m: number;
+  url: string;
+};
+
+type Message = {
+  role: "user" | "dotchi";
+  text: string;
+  places?: Place[];
 };
 
 type Props = {
@@ -60,7 +63,7 @@ export default function ChatPanel({ pin, radius, onPlaces }: Props) {
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
       const data: { reply: string; places: Place[] } = await response.json();
-      addMessage({ role: "dotchi", text: data.reply });
+      addMessage({ role: "dotchi", text: data.reply, places: data.places });
       onPlaces(data.places);
     } catch {
       addMessage({
@@ -78,7 +81,7 @@ export default function ChatPanel({ pin, radius, onPlaces }: Props) {
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
         {messages.map((message, index) => (
-          <p
+          <div
             key={index}
             className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
               message.role === "user"
@@ -86,8 +89,24 @@ export default function ChatPanel({ pin, radius, onPlaces }: Props) {
                 : "self-start bg-gray-100"
             }`}
           >
-            {message.text}
-          </p>
+            <p>{message.text}</p>
+            {message.places && message.places.length > 0 && (
+              <ul className="mt-3 border-t pt-2 text-sm">
+                {message.places.map((place) => (
+                  <li key={place.id}>
+                    <a
+                      href={place.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-blue-700 underline"
+                    >
+                      {place.name} - Google Maps
+                    </a>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         ))}
         {loading && (
           <p className="self-start text-gray-500">맛집을 비교하고 있어요...</p>
