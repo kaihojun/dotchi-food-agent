@@ -15,6 +15,7 @@ export type Place = Pin & {
   price: string | null;
   kind: string | null;
   distance_m: number;
+  outside_radius: boolean; // 사용자가 고른 반경 밖인지
   url: string;
   reviews_url: string;
   hours: string;

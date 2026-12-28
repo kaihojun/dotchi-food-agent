@@ -19,7 +19,7 @@
     {
       "id": "fake-place-3",
       "attribution": { "title": "가짜 새내기 멘 - Google Maps" },
-      "location": { "latitude": 35.6870, "longitude": 139.7006 },
+      "location": { "latitude": 35.6860, "longitude": 139.7006 },
       "googleMapsLinks": { "placeUrl": "https://maps.google.com/?cid=3" }
     },
     {

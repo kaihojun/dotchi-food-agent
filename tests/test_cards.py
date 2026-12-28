@@ -37,6 +37,7 @@ class KindTest(unittest.TestCase):
             (4.0, 10, "숨은 가게 후보"),
             (4.9, 9, "리뷰가 아주 적음"),
             (3.9, 5000, None),
+            (3.9, 5, None),
             (None, None, None),
         ]
         for rating, reviews, expected in cases:
@@ -144,7 +145,8 @@ class ChatTest(unittest.TestCase):
         llm = self.use(ScriptedLLM(search(), AIMessage("끝")))
         self.send("아부라소바")
         found = llm.received[1][-1].text
-        self.assertIn("총 3곳", found)
+        self.assertIn("인기 가게 1곳, 숨은 가게 2곳", found)
+        self.assertIn("뺀 가게: 1곳", found)
         self.assertNotIn("별점낮은", found)
         self.assertNotIn("먼 소바", found)
 

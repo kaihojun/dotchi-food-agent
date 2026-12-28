@@ -20,7 +20,10 @@ from places import find_places
 load_dotenv()
 
 MAX_RADIUS = 2000
-MIN_CANDIDATES = 2
+MAX_SEARCHES = 3  # 메시지 하나에 허용하는 구글 검색 횟수
+MIN_RATING = 4.0
+MIN_PER_GROUP = 2  # 그룹마다 이만큼 모이면 충분하다고 본다
+GROUP_LIMITS = {"인기": 10, "숨은": 5}  # 그룹별 최대 후보 수
 POPULAR_REVIEWS = 300  # 임시 값
 FEW_REVIEWS = 10  # 임시 값
 NO_INFO = "정보 없음"
@@ -30,10 +33,21 @@ RULES = """너는 일본 맛집 추천 agent다.
 [순서]
 1. 사용자는 지도에 핀을 찍어 위치를 정했다. 지역은 묻지 않는다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
-3. 검색 결과의 상태가 "부족"이고 다음 반경이 있으면, 그 반경으로 다시 검색한다. 최대 반경까지 검색했으면 찾은 후보만으로 답하고, 없으면 없다고 말한다.
+3. 판정이 "충분"이면 더 검색하지 않는다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 없다고 말한다.
 4. 비교할 후보 2~3곳을 골라 write_cards로 가게 카드를 쓴다. 후보가 1곳뿐이면 1곳만 쓴다.
 5. 후보가 2곳 이상이면 카드를 쓴 가게들의 차이로 ask_user를 불러 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
 6. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
+
+[부족할 때]
+검색 결과의 "고를 수 있는 행동" 중에서 사용자의 말과 찾은 가게를 보고 고른다.
+- 반경 넓히기: 그 음식을 파는 가게가 있지만 수가 모자랄 때. 알려준 다음 반경으로 검색한다.
+- 비슷한 음식으로 검색: 그 음식을 파는 가게 자체가 거의 없을 때. similar_to에 원래 food를 넣는다. 국물 없는 면을 원하는데 국물 라멘을 찾는 것처럼 성격이 다른 음식은 안 된다.
+- 멈추기: 사용자가 가까운 곳만 원할 때, 사용자가 원한다고 말한 그룹은 이미 2곳 이상일 때, 더 찾아도 나아지지 않을 때. 찾은 후보만으로 다음 순서로 간다.
+
+[두 그룹]
+- 인기 가게는 별점 4.0 이상에 리뷰 300개 이상, 숨은 가게는 별점 4.0 이상에 리뷰 300개 미만이다. 코드가 나눠 준다.
+- 리뷰가 적다고 나쁜 가게로 말하지 않는다.
+- 사용자가 유명한 곳이나 숨은 곳을 원한다고 말했으면 그 그룹에서 비교할 가게를 고른다.
 
 [영업시간]
 - 영업시간과 영업 상태는 코드가 계산해 도구 결과에 적어 준다. 그 값을 그대로 옮기고, 여러 가게의 시간을 "11시 전후"처럼 뭉뚱그리지 않는다.
@@ -57,7 +71,8 @@ RULES = """너는 일본 맛집 추천 agent다.
 - 검색 결과에 적힌 내용만 쓴다. 적힌 내용에서 추측한 말도 쓰지 않는다. (예: "바로 입장"을 "회전율이 좋다"로 바꾸지 않는다)
 - 가게 이름은 검색 결과의 name에 적힌 그대로 쓰고, 바로 뒤에 no를 대괄호로 붙인다. (예: 가게이름 [1])
 - 이름이나 설명으로 보아 같은 체인이면 한 곳만 비교에 넣는다.
-- 사용자가 고른 반경 밖의 가게를 추천할 때는 반경 밖이라고 알린다.
+- "고른 반경 밖"이 True인 가게를 추천할 때는 반경 밖이라고 알린다.
+- "비슷한 음식"이 적힌 가게는 원래 찾던 음식이 아니라 비슷한 음식이라고 알린다.
 - 핀 위치가 지난 검색과 달라졌으면 다시 검색한다.
 - 사용자가 물어본 정보가 검색 결과에 없으면 "정보 없음"이라고 쓴다.
 - 검색 과정이나 내부 안내는 답변에 쓰지 않는다."""
@@ -71,6 +86,7 @@ class State(MessagesState):
     cards: Annotated[dict, operator.or_]  # 가게 번호(글자) → AI가 쓴 카드 글
     pin: dict
     radius: int
+    searches: int  # 이번 메시지에서 구글을 검색한 횟수
 
 
 class CardText(BaseModel):
@@ -82,15 +98,21 @@ class CardText(BaseModel):
     cons: list[str] = Field(default=[], max_length=3, description="단점")
 
 
+def place_group(rating: float | None, reviews: int | None) -> str | None:
+    """후보를 인기 가게와 숨은 가게로 나눈다. 기준에 못 미치면 None."""
+    if rating is None or reviews is None or rating < MIN_RATING:
+        return None
+    return "인기" if reviews >= POPULAR_REVIEWS else "숨은"
+
+
 def place_kind(rating: float | None, reviews: int | None) -> str | None:
-    """별점과 리뷰 수로 가게 종류를 정한다. 어디에도 들지 않으면 None."""
-    if rating is None or reviews is None:
+    """카드에 보여줄 가게 종류를 정한다. 어디에도 들지 않으면 None."""
+    group = place_group(rating, reviews)
+    if group is None:
         return None
     if reviews < FEW_REVIEWS:
         return "리뷰가 아주 적음"
-    if rating < 4.0:
-        return None
-    return "검증된 인기 가게" if reviews >= POPULAR_REVIEWS else "숨은 가게 후보"
+    return "검증된 인기 가게" if group == "인기" else "숨은 가게 후보"
 
 
 def japan_now() -> datetime:
@@ -113,12 +135,16 @@ def hours_info(place: dict, day: date | None = None) -> dict:
     }
 
 
-def for_ai(place: dict) -> dict:
+def for_ai(place: dict, user_radius: int) -> dict:
     """AI가 판단에 쓰는 정보만 고른다. 주소나 좌표는 빼서 토큰을 아낀다."""
     info = hours_info(place)
+    similar = {"비슷한 음식": place["food"]} if place["food"] != place["topic"] else {}
     return {
         **{key: place[key] for key in
            ["no", "name", "rating", "reviews", "price", "distance_m", "description"]},
+        "그룹": place["group"],
+        "고른 반경 밖": place["distance_m"] > user_radius,
+        **similar,
         "오늘 영업시간": info["hours"],
         "영업 상태": info["status"] or NO_INFO,
         "특별 영업일": info["special_days"],
@@ -134,50 +160,87 @@ def distance_m(a: dict, b: dict) -> int:
     return round(2 * 6371000 * math.asin(math.sqrt(h)))
 
 
+def judge(found: list[dict], radius_m: int, searches_left: int) -> str:
+    """그룹별 개수와 부족한 그룹, 남은 방법을 적는다. 무엇을 할지는 AI가 고른다."""
+    counts = {
+        group: sum(place["group"] == group for place in found) for group in GROUP_LIMITS
+    }
+    lines = ["모은 후보: " + ", ".join(f"{g} 가게 {n}곳" for g, n in counts.items())]
+    lacking = [f"{g} 가게" for g, n in counts.items() if n < MIN_PER_GROUP]
+    if not lacking:
+        return "\n".join(lines + ["판정: 충분"])
+
+    lines.append(f"판정: 부족 ({', '.join(lacking)}가 {MIN_PER_GROUP}곳 미만)")
+    options = []
+    if searches_left > 0:
+        if radius_m < MAX_RADIUS:
+            options.append(f"반경 넓히기(다음 반경 {min(radius_m * 2, MAX_RADIUS)}m)")
+        options.append("비슷한 음식으로 검색")
+    options.append("멈추기")
+    lines.append(f"고를 수 있는 행동: {', '.join(options)} / 남은 검색 {searches_left}번")
+    return "\n".join(lines)
+
+
 @tool
-def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Command:
-    """핀 주변의 일본 식당을 검색한다. food는 일본어로, radius_m은 미터로 넣는다."""
-    pin = runtime.state["pin"]
+def search_restaurants(
+    food: str, radius_m: int, runtime: ToolRuntime, similar_to: str | None = None
+) -> Command:
+    """핀 주변의 일본 식당을 검색한다. food는 일본어로, radius_m은 미터로 넣는다.
+    similar_to는 부족해서 비슷한 음식으로 넓힐 때만, 원래 검색한 food를 그대로 넣는다."""
+    state = runtime.state
+    pin = state["pin"]
+    searches = state.get("searches", 0)
+
+    def reply(text: str, **update) -> Command:
+        message = ToolMessage(text, tool_call_id=runtime.tool_call_id)
+        return Command(update={**update, "messages": [message]})
+
+    if searches >= MAX_SEARCHES:
+        return reply(
+            f"거절: 메시지 하나에 검색은 {MAX_SEARCHES}번까지다. 찾은 후보만으로 답해라."
+        )
+
     radius_m = min(radius_m, MAX_RADIUS)
+    # 비슷한 음식으로 찾은 가게도 원래 음식과 한 묶음으로 센다
+    topic = similar_to or food
     found = [
-        p for p in runtime.state["candidates"]
-        if p["food"] == food and p["searched_from"] == pin
+        p for p in state["candidates"]
+        if p["topic"] == topic and p["searched_from"] == pin
     ]
     found_ids = {place["id"] for place in found}
+    counts = {group: sum(p["group"] == group for p in found) for group in GROUP_LIMITS}
     new = []
+    low_rated = 0
 
     for place in find_places(food, pin, radius_m):
         distance = distance_m(pin, place)
-        if distance > radius_m:
+        if distance > radius_m or place["id"] in found_ids:
             continue
-        if place["rating"] is not None and place["rating"] < 3.5:
+        group = place_group(place["rating"], place["reviews"])
+        if group is None:
+            low_rated += 1
             continue
-        if place["id"] in found_ids:
+        if counts[group] >= GROUP_LIMITS[group]:
             continue
+        counts[group] += 1
         new.append({
-            "no": len(runtime.state["candidates"]) + len(new) + 1,
+            "no": len(state["candidates"]) + len(new) + 1,
             **place,
+            "group": group,
             "food": food,
+            "topic": topic,
             "searched_from": pin,
             "distance_m": distance,
         })
 
-    total = found + new
-    if len(total) >= MIN_CANDIDATES:
-        status = "충분"
-    elif radius_m < MAX_RADIUS:
-        status = f"부족, 다음 반경: {min(radius_m * 2, MAX_RADIUS)}m"
-    else:
-        status = "부족, 최대 반경까지 검색함"
-    result = (
-        f"검색 반경: {radius_m}m\n새 후보: {[for_ai(place) for place in new]}\n"
-        f"지금까지 모은 후보: 총 {len(total)}곳\n상태: {status}"
+    return reply(
+        f"검색 반경: {radius_m}m\n"
+        f"새 후보: {[for_ai(place, state['radius']) for place in new]}\n"
+        f"별점이 {MIN_RATING} 미만이거나 없어서 뺀 가게: {low_rated}곳\n"
+        + judge(found + new, radius_m, MAX_SEARCHES - searches - 1),
+        candidates=new,
+        searches=searches + 1,
     )
-
-    return Command(update={
-        "candidates": new,
-        "messages": [ToolMessage(result, tool_call_id=runtime.tool_call_id)],
-    })
 
 
 @tool
@@ -261,7 +324,7 @@ def find_numbers(text: str) -> list[int]:
     return list(dict.fromkeys(int(n) for n in re.findall(r"\[(\d+)\]", text)))
 
 
-def make_card(place: dict, text: dict | None) -> dict:
+def make_card(place: dict, text: dict | None, user_radius: int) -> dict:
     """코드가 가진 숫자와 AI가 쓴 글을 합쳐 화면용 카드를 만든다."""
     keys = [
         "id", "name", "rating", "reviews", "price", "distance_m",
@@ -272,6 +335,7 @@ def make_card(place: dict, text: dict | None) -> dict:
     return {
         **{key: place[key] for key in keys},
         "kind": place_kind(place["rating"], place["reviews"]),
+        "outside_radius": place["distance_m"] > user_radius,
         **hours_info(place, date.fromisoformat(day) if day else None),
         "features": text.get("features", []),
         "pros": text.get("pros", []),
@@ -281,7 +345,7 @@ def make_card(place: dict, text: dict | None) -> dict:
 
 def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
-    location = {"pin": pin, "radius": radius}
+    location = {"pin": pin, "radius": radius, "searches": 0}
     waiting = graph.get_state(config).interrupts
 
     if waiting:
@@ -305,5 +369,5 @@ def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
         return f" ({order.index(no) + 1})" if no in order else ""
 
     cards = result.get("cards", {})
-    places = [make_card(by_no[no], cards.get(str(no))) for no in order]
+    places = [make_card(by_no[no], cards.get(str(no)), radius) for no in order]
     return {"reply": re.sub(r"\s*\[(\d+)\]", to_label, reply), "places": places}

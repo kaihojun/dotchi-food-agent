@@ -54,6 +54,7 @@ export default function PlaceCard({ place, number, origin, onSelect }: Props) {
           : `리뷰 ${place.reviews.toLocaleString("ko-KR")}개`}
         {" · "}
         {place.distance_m.toLocaleString("ko-KR")}m
+        {place.outside_radius && " (고른 반경 밖)"}
         {place.status && (
           <span
             className={
