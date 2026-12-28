@@ -7,7 +7,7 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 
 import agent
-from places import parse_places
+from places import fix_words, parse_places
 from words import fix_typos, food_name, menu_words, translate, unknown_words
 from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
@@ -75,7 +75,9 @@ class WordTest(unittest.TestCase):
         cases = [("抹茶パフェ", "말차 파르페"), ("金目鯛の煮付け", "금눈돔 조림"), ("だし巻き玉子", "일본식 달걀말이"),
                  ("縞ホッケの開き", "임연수어 반건조 구이"), ("のどぐろ煮干し", "말린 눈볼대"),
                  ("ロースかつ定食", "등심 카츠 정식"), ("特製ラーメン", None), ("TKG", None),
-                 ("牛かつ定食", "규카츠 정식"), ("和牛カツ", "와규 카츠")]
+                 ("牛かつ定食", "규카츠 정식"), ("和牛カツ", "와규 카츠"),
+                 ("海鮮茶碗蒸し", "해산물 달걀찜"), ("自家製中太麺", "수제 중간 굵기 면"), ("十割そば", "메밀 100% 소바"),
+                 ("黒毛和牛カルビ", "흑모 와규 갈비"), ("半熟卵", "반숙 달걀"), ("一頭買い和牛", "통째로 사들인 와규")]
         for name, korean in cases:
             with self.subTest(name):
                 self.assertEqual(translate(name), korean)
@@ -97,6 +99,13 @@ class WordTest(unittest.TestCase):
             ("연어와 참치", "いくら丼", "연어와 참치"),  # 조사는 오타가 아니다
             ("츠케멘과 고등어", "つけ麺 さば", "츠케멘과 고등어"),
             ("지하 아능한 공간", "지하 카페", "지하 아늑한 공간"),
+            ("반숙염유계란", "半熟", "반숙 달걀"),
+            ("해산물 찻종찜", "해산물", "해산물 달걀찜"),
+            ("와와규를 무한 리필로", "와규", "와규를 무한 리필로"),
+            ("수제 중태면", "수제 면", "수제 중간 굵기 면"),
+            ("스테이크가 얹은 스파이스 카레", "스테이크 카레", "스테이크가 올라간 스파이스 카레"),
+            ("고기 투성이 중화소바", "중화소바", "고기 듬뿍 중화소바"),
+            ("말차 라떼 시그널 음료", "말차 라떼", "말차 라떼 시그니처 음료"),
             ("우카츠 150g", "牛かつ150g", "규카츠 150g"),
             ("규우카츠 정식", "牛かつ定食", "규카츠 정식"),
             ("규카츠와 돈카츠", "牛かつ とんかつ", "규카츠와 돈카츠"),
@@ -113,6 +122,22 @@ class WordTest(unittest.TestCase):
         text = parse_places(data)[0]["description"]
         self.assertIn("생굴과 생우니", text)
         self.assertEqual(agent.pick_menus([{"name": "생굴", "korean": ""}], text), ["생굴"])
+
+    def test_구글_낱말은_받침에_맞춰_조사를_바꾼다(self):
+        self.assertEqual(fix_words("생카키가 좋다"), "생굴이 좋다")
+        self.assertEqual(fix_words("십할 메밀소바가 좋다"), "메밀 100% 소바가 좋다")
+        self.assertEqual(fix_words("일두 통째로 사들인"), "한 마리 통째로 사들인")
+
+    def test_고친_낱말이_든_줄을_근거_없다고_빼지_않는다(self):
+        cases = [
+            ("와와규를 무한 리필로 즐기는 곳", "와규를 무한 리필로 즐기는 곳입니다.", "와규를 무한 리필로 즐기는 곳"),
+            ("수제 중태면", "自家製中太麺을 쓰는 곳입니다.", "수제 중간 굵기 면"),
+            ("십할 메밀소바가 시그니처", "十割そば가 시그니처인 곳입니다.", "메밀 100% 소바가 시그니처"),
+            ("스테이크가 얹은 스파이스 카레", "스테이크를 얹은 스파이스 카레입니다.", "스테이크가 올라간 스파이스 카레"),
+        ]
+        for line, source, expected in cases:
+            with self.subTest(line):
+                self.assertEqual(agent.clean_lines([line], source), [expected])
 
     def test_깨진_번역은_보여주지_않는다(self):
         menus = [{"name": "濃厚そば", "korean": "쌌쓤한 소바"}]

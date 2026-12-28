@@ -130,15 +130,17 @@ def find_price(description: str) -> str | None:
 
 
 # 구글 설명이 일본어를 소리 나는 대로만 옮긴 말. 처음 읽을 때 바꿔야 AI와 카드가 같은 말을 쓴다
-GOOGLE_WORDS = {"생카키": "생굴"}
-# 바꾼 말은 받침으로 끝나므로 뒤의 조사도 맞춘다
+GOOGLE_WORDS = {"생카키": "생굴", "십할 메밀소바": "메밀 100% 소바", "일두 통째로": "한 마리 통째로"}
+# 받침이 없던 말이 받침 있는 말로 바뀌면 뒤의 조사도 맞춘다
 PARTICLES = {"와": "과", "가": "이", "는": "은", "를": "을"}
 
 
 def fix_words(text: str) -> str:
     for wrong, right in GOOGLE_WORDS.items():
+        ends_closed = (ord(right[-1]) - ord("가")) % 28 != 0  # 받침으로 끝나는지
         text = re.sub(
-            rf"{wrong}([와가는를](?![가-힣]))?", lambda m: right + PARTICLES.get(m[1], ""), text
+            rf"{wrong}([와가는를](?![가-힣]))?",
+            lambda m: right + ((PARTICLES.get(m[1]) if ends_closed else m[1]) or ""), text,
         )
     return text
 
