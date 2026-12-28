@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import ChatTabs from "@/components/ChatTabs";
 import Conversation, { type ChatEvents } from "@/components/Conversation";
 import { Noren } from "@/components/Logo";
@@ -95,10 +95,20 @@ export default function ChatPanel({
   const [showSaved, setShowSaved] = useState(false);
   // 한 번 연 목록은 숨기기만 한다. 열 때마다 구글에 다시 요청하지 않기 위해서다
   const [openedSaved, setOpenedSaved] = useState(false);
+  const foldedMap = useRef(false); // 목록을 열면서 지도를 접었는지
+
+  /** 휴대폰에서는 목록이 넓게 보이도록 지도를 접고, 대화로 돌아가면 다시 편다. 넓은 화면의 지도는 늘 보인다. */
+  function toggleSaved() {
+    if (!showSaved) foldedMap.current = mapOpen;
+    // 목록을 보는 동안 직접 지도를 폈으면 그대로 둔다
+    if (showSaved ? foldedMap.current && !mapOpen : mapOpen) onToggleMap();
+    setShowSaved(!showSaved);
+    setOpenedSaved(true);
+  }
 
   return (
     <section className="flex h-full flex-col bg-cream text-ink">
-      <header className="flex items-center gap-2 whitespace-nowrap bg-shu px-4 py-3 text-white">
+      <header className="flex items-center gap-2 whitespace-nowrap bg-shu px-4 py-3 text-white max-md:py-2">
         <h1 className="mr-auto flex items-center gap-2 font-display text-xl font-bold">
           <Noren className="h-5 w-6 shrink-0" />
           Dotchi
@@ -106,16 +116,13 @@ export default function ChatPanel({
         <button
           onClick={onToggleMap}
           aria-expanded={mapOpen}
-          className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink md:hidden"
+          className="rounded bg-shu-dark min-h-10 px-3 py-1.5 text-sm hover:bg-ink md:hidden"
         >
           {mapOpen ? "지도 접기" : "지도 보기"}
         </button>
         <button
-          onClick={() => {
-            setShowSaved(!showSaved);
-            setOpenedSaved(true);
-          }}
-          className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink"
+          onClick={toggleSaved}
+          className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink max-md:min-h-10"
         >
           {showSaved ? (
             "대화로 돌아가기"
@@ -131,7 +138,11 @@ export default function ChatPanel({
         <div
           className={`min-h-0 flex-1 overflow-y-auto p-4 ${showSaved ? "" : "hidden"}`}
         >
-          <SavedList openedId={openedSavedId} onOpen={onOpenSaved} />
+          <SavedList
+            openedId={openedSavedId}
+            onOpen={onOpenSaved}
+            onFind={toggleSaved}
+          />
         </div>
       )}
 

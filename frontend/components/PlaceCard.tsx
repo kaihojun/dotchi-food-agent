@@ -1,5 +1,7 @@
+import { useContext, useState } from "react";
 import type { Pin, Place } from "@/components/ChatPanel";
-import VisitPicker from "@/components/VisitPicker";
+import SaveNote from "@/components/SaveNote";
+import VisitPicker, { VisitContext } from "@/components/VisitPicker";
 import { directionsUrl } from "@/lib/directions";
 import { MAX_SAVED, removePlace, savePlace, useSaved } from "@/lib/saved";
 
@@ -64,10 +66,13 @@ export default function PlaceCard({
   highlight,
 }: Props) {
   const saved = useSaved();
-  const isSaved = saved.some((item) => item.id === place.id);
+  const { visit } = useContext(VisitContext);
+  const savedPlace = saved.find((item) => item.id === place.id);
+  const isSaved = savedPlace !== undefined;
+  const [noting, setNoting] = useState(false); // 날짜와 메모를 고르는 중인지
   const isFull = saved.length >= MAX_SAVED;
   const buttonStyle =
-    "flex-1 whitespace-nowrap rounded-lg bg-sand px-1 py-2 text-center hover:bg-line";
+    "flex-1 whitespace-nowrap rounded-lg bg-sand px-1 py-2 text-center hover:bg-line max-md:py-2.5";
 
   // 받은 링크만 보여준다. 없는 웹사이트도 정보창에는 있을 수 있어 "없음"이라고 쓰지 않는다
   const links = [
@@ -82,6 +87,23 @@ export default function PlaceCard({
     `${place.distance_m.toLocaleString("ko-KR")}m${place.outside_radius ? " (고른 반경 밖)" : ""}`,
     place.price,
   ].filter(Boolean);
+
+  const hours = (
+    <p>
+      {place.status && (
+        <span
+          className={`font-bold ${
+            place.status === "영업 중" ? "text-matcha" : "text-muted"
+          }`}
+        >
+          {place.status} ·{" "}
+        </span>
+      )}
+      <span className={place.closed ? "font-bold text-shu-dark" : ""}>
+        {place.hours === "정보 없음" ? "영업시간 정보 없음" : place.hours}
+      </span>
+    </p>
+  );
 
   return (
     <article
@@ -134,26 +156,8 @@ export default function PlaceCard({
             <span key={index}> · {text}</span>
           ))}
         </p>
-        <p>
-          {place.status && (
-            <span
-              className={`font-bold ${
-                place.status === "영업 중" ? "text-matcha" : "text-muted"
-              }`}
-            >
-              {place.status} ·{" "}
-            </span>
-          )}
-          <span className={place.closed ? "font-bold text-shu-dark" : ""}>
-            {place.hours === "정보 없음" ? "영업시간 정보 없음" : place.hours}
-          </span>
-        </p>
         {/* 영업시간을 모르는 가게는 다른 날도 알 수 없다 */}
-        {place.hours !== "정보 없음" && (
-          <div className="mt-2">
-            <VisitPicker />
-          </div>
-        )}
+        {place.hours === "정보 없음" ? hours : <VisitPicker hours={hours} />}
         {place.special_days.length > 0 && (
           <ul
             aria-label="평소와 다르게 영업하는 날"
@@ -189,7 +193,7 @@ export default function PlaceCard({
 
       {place.pros.length + place.cons.length > 0 && (
         // 카드가 좁거나 한쪽만 있으면 한 줄을 다 쓴다
-        <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-2">
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(8rem,1fr))] gap-2">
           <Points
             title="장점"
             items={place.pros}
@@ -213,9 +217,11 @@ export default function PlaceCard({
           정보 보기
         </button>
         <button
-          onClick={() =>
-            isSaved ? removePlace(place.id) : savePlace(place.id, place)
-          }
+          onClick={() => {
+            if (isSaved) removePlace(place.id);
+            else savePlace(place.id, place, visit);
+            setNoting(!isSaved);
+          }}
           disabled={!isSaved && isFull}
           className={`${buttonStyle} disabled:text-muted disabled:hover:bg-sand`}
         >
@@ -246,14 +252,23 @@ export default function PlaceCard({
         </a>
       </div>
 
-      <ul aria-label="링크" className="flex flex-wrap gap-x-5 gap-y-1">
+      {savedPlace && (
+        <SaveNote
+          place={place}
+          saved={savedPlace}
+          open={noting}
+          onOpen={setNoting}
+        />
+      )}
+
+      <ul aria-label="링크" className="-my-1.5 flex flex-wrap gap-x-5 max-md:-my-3">
         {links.map((link) => (
           <li key={link.label}>
             <a
               href={link.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-block whitespace-nowrap py-1 font-bold text-shu-dark underline underline-offset-4 hover:text-ink"
+              className="inline-block whitespace-nowrap py-1.5 text-xs max-md:py-3 font-bold text-shu-dark underline underline-offset-4 hover:text-ink"
             >
               {link.label} ↗
             </a>

@@ -52,7 +52,7 @@ export default function ChatTabs({
                 disabled={disabled}
                 aria-current={isCurrent ? "true" : undefined}
                 title={name}
-                className="flex max-w-44 items-center gap-1.5 px-3 py-2"
+                className="flex max-w-44 items-center gap-1.5 px-3 py-2 max-md:min-h-10"
               >
                 <span className="font-bold">{chat.id}</span>
                 <span className="truncate">{name}</span>
@@ -62,7 +62,7 @@ export default function ChatTabs({
                   onClick={() => onClose(chat.id)}
                   disabled={disabled}
                   aria-label={`채팅 ${chat.id} 닫기`}
-                  className="rounded-r-lg py-2 pl-1 pr-3 hover:text-yuzu"
+                  className="rounded-r-lg py-2 pl-1 pr-3 max-md:min-h-10 max-md:pl-3 max-md:pr-4 hover:text-yuzu"
                 >
                   ×
                 </button>
@@ -74,7 +74,7 @@ export default function ChatTabs({
       <button
         onClick={onAdd}
         disabled={disabled || isFull || isEmpty}
-        className="shrink-0 whitespace-nowrap rounded-lg border border-shu px-3 py-1.5 font-bold text-shu-dark hover:bg-shu-soft disabled:border-line-strong disabled:text-muted disabled:hover:bg-paper"
+        className="shrink-0 whitespace-nowrap rounded-lg border border-shu px-3 py-1.5 font-bold max-md:min-h-10 text-shu-dark hover:bg-shu-soft disabled:border-line-strong disabled:text-muted disabled:hover:bg-paper"
       >
         {isFull ? `채팅은 ${MAX_CHATS}개까지` : "+ 새 채팅"}
       </button>

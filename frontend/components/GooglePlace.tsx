@@ -2,14 +2,22 @@
 
 import { useEffect, useRef, useState } from "react";
 import { useMapsLibrary } from "@vis.gl/react-google-maps";
+import FakeGooglePlace from "@/components/FakeGooglePlace";
+import { fakePlace } from "@/lib/fake";
 
 type Props = {
   placeId: string;
-  compact?: boolean; // 목록에 쓰는 작은 모양
+  compact?: boolean; // 저장 목록의 카드에 쓰는 작은 모양
 };
 
 /** 구글이 만든 가게 정보. 다른 가게로 바꿀 때는 key를 바꿔 새로 만든다. */
 export default function GooglePlace({ placeId, compact = false }: Props) {
+  const fake = fakePlace(placeId);
+  if (fake) return <FakeGooglePlace place={fake} compact={compact} />;
+  return <RealGooglePlace placeId={placeId} compact={compact} />;
+}
+
+function RealGooglePlace({ placeId, compact }: Required<Props>) {
   const boxRef = useRef<HTMLDivElement>(null);
   const placesLibrary = useMapsLibrary("places");
   const [failed, setFailed] = useState(false);
@@ -20,7 +28,10 @@ export default function GooglePlace({ placeId, compact = false }: Props) {
 
     const details = compact
       ? new placesLibrary.PlaceDetailsCompactElement({
-          orientation: "HORIZONTAL",
+          // 휴대폰에서는 낮은 모양을 써서 카드 한 장이 화면을 다 차지하지 않게 한다. 좁으면 구글이 사진을 뺀다
+          orientation: matchMedia("(min-width: 48rem)").matches
+            ? "VERTICAL"
+            : "HORIZONTAL",
         })
       : new placesLibrary.PlaceDetailsElement();
     details.style.width = "100%";

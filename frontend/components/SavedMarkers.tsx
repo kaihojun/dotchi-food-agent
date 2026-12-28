@@ -7,6 +7,7 @@ import {
   useMapsLibrary,
 } from "@vis.gl/react-google-maps";
 import { centerOn, SAVED_ZOOM } from "@/components/MapFocus";
+import { fakePlace } from "@/lib/fake";
 import {
   rememberSpot,
   useSaved,
@@ -30,9 +31,14 @@ export default function SavedMarkers({ hiddenIds, openedId, onOpen }: Props) {
 
   // 전에 저장한 가게는 위치를 모른다. 화면을 연 동안 가게마다 한 번만 구글에 묻는다
   useEffect(() => {
-    if (!placesLibrary) return;
     for (const { id } of saved) {
       if (spots[id] || asked.current.has(id)) continue;
+      const fake = fakePlace(id);
+      if (fake) {
+        rememberSpot(id, fake);
+        continue;
+      }
+      if (!placesLibrary) continue;
       asked.current.add(id);
       const place = new placesLibrary.Place({ id });
       // 위치만 받아야 요금이 가장 싸다

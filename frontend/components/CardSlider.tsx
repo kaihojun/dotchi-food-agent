@@ -49,32 +49,12 @@ export default function CardSlider({
   }
 
   const arrow =
-    "flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-paper text-xl leading-none hover:bg-sand disabled:opacity-40 disabled:hover:bg-paper";
+    "flex h-9 w-9 items-center justify-center rounded-full border border-line-strong bg-paper text-xl leading-none hover:bg-sand disabled:opacity-40 disabled:hover:bg-paper max-md:h-10 max-md:w-10";
 
   return (
     <div className="-mx-4">
-      <ul
-        ref={listRef}
-        onScroll={handleScroll}
-        aria-label={`비교할 가게 ${count}곳`}
-        className="relative flex snap-x snap-mandatory overflow-x-auto py-1 [scrollbar-width:none]"
-      >
-        {places.map((place, order) => (
-          <li
-            key={place.id}
-            inert={order !== index} // 화면 밖의 카드는 Tab 키로 가지 않게 한다
-            className="flex w-full shrink-0 snap-center px-4"
-          >
-            <PlaceCard
-              place={place}
-              origin={origin}
-              selected={place.id === selectedId}
-              onSelect={onSelect}
-            />
-          </li>
-        ))}
-      </ul>
-      <div className="mt-1 flex items-center justify-center gap-4 text-sm">
+      {/* 카드가 길어도 다른 가게가 더 있는지 바로 보이게 위에 둔다 */}
+      <div className="mb-1 flex items-center justify-center gap-4 text-sm">
         <button
           onClick={() => showCard(listRef.current, index - 1)}
           disabled={index === 0}
@@ -99,6 +79,27 @@ export default function CardSlider({
           ›
         </button>
       </div>
+      <ul
+        ref={listRef}
+        onScroll={handleScroll}
+        aria-label={`비교할 가게 ${count}곳`}
+        className="relative flex snap-x snap-mandatory overflow-x-auto py-1 [scrollbar-width:none]"
+      >
+        {places.map((place, order) => (
+          <li
+            key={place.id}
+            inert={order !== index} // 화면 밖의 카드는 Tab 키로 가지 않게 한다
+            className="flex w-full shrink-0 snap-center px-4"
+          >
+            <PlaceCard
+              place={place}
+              origin={origin}
+              selected={place.id === selectedId}
+              onSelect={onSelect}
+            />
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

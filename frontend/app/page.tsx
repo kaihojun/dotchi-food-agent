@@ -263,7 +263,7 @@ export default function Home() {
               <PlaceSearch key={searchKey} onSelect={movePin} />
             </div>
             <div className="flex items-center gap-2">
-              <p className="min-w-0 truncate rounded bg-paper px-3 py-1.5 shadow">
+              <p className="min-w-0 truncate rounded bg-paper px-3 py-1.5 shadow max-md:py-2.5">
                 기준: {pinName}
               </p>
               <div
@@ -278,7 +278,7 @@ export default function Home() {
                       update(currentId, () => ({ radius: meters }))
                     }
                     aria-pressed={radius === meters}
-                    className={`px-2.5 py-1.5 ${
+                    className={`px-2.5 py-1.5 max-md:min-h-10 ${
                       radius === meters
                         ? "bg-shu text-white"
                         : "hover:bg-sand"

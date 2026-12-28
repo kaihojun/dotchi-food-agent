@@ -4,7 +4,8 @@
  */
 export type Visit = string | null;
 
-export const MAX_DAYS = 90; // 달력에서 고를 수 있는 가장 먼 날
+export const MAX_DAYS = 90; // 카드에서 영업을 확인할 수 있는 가장 먼 날
+export const MAX_TRIP_DAYS = 365; // 여행 날짜로 고를 수 있는 가장 먼 날
 export const KNOWN_DAYS = 7; // 구글이 특별 영업일을 알려주는 기간 (agent.py와 같게 둔다)
 export const WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
 
@@ -28,6 +29,20 @@ export const weekdayOf = (day: string) => toDate(day).getUTCDay();
 export function dayLabel(day: string) {
   const [, month, date] = day.split("-").map(Number);
   return `${month}월 ${date}일(${WEEKDAYS[weekdayOf(day)]})`;
+}
+
+export function isDay(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    /^\d{4}-\d{2}-\d{2}$/.test(value) &&
+    !Number.isNaN(Date.parse(value))
+  );
+}
+
+/** 시작하는 날부터 마지막 날까지 모든 날 */
+export function daysBetween(start: string, end: string): string[] {
+  const count = (toDate(end).getTime() - toDate(start).getTime()) / DAY_MS + 1;
+  return Array.from({ length: count }, (_, index) => addDays(start, index));
 }
 
 /** "2027-01"의 다음 달이나 지난달 */
