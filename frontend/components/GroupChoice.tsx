@@ -23,24 +23,7 @@ export default function GroupChoice({ choices, onChoose }: Props) {
 
   return (
     <div className="flex flex-col gap-2 text-sm">
-      {[...choices.groups, total].map((group) => {
-        const count = openOnly ? group.open_count : group.count;
-        return (
-          <button
-            key={group.group}
-            disabled={count === 0}
-            onClick={() =>
-              onChoose(
-                openOnly ? `${group.label}, 지금 영업 중인 곳만` : group.label,
-                { group: group.group, open_only: openOnly },
-              )
-            }
-            className="rounded-xl border border-shu px-4 py-2 text-left font-bold text-shu-dark hover:bg-shu-soft disabled:border-line disabled:text-muted disabled:hover:bg-paper"
-          >
-            {group.label} {count}곳
-          </button>
-        );
-      })}
+      {/* 켜면 버튼의 수가 바뀌므로 버튼보다 먼저 보이게 한다 */}
       {choices.show_open_only && (
         <label className="flex items-start gap-2">
           <input
@@ -59,6 +42,24 @@ export default function GroupChoice({ choices, onChoose }: Props) {
           </span>
         </label>
       )}
+      {[...choices.groups, total].map((group) => {
+        const count = openOnly ? group.open_count : group.count;
+        return (
+          <button
+            key={group.group}
+            disabled={count === 0}
+            onClick={() =>
+              onChoose(
+                openOnly ? `${group.label}, 지금 영업 중인 곳만` : group.label,
+                { group: group.group, open_only: openOnly },
+              )
+            }
+            className="rounded-xl border border-shu px-4 py-2 text-left font-bold text-shu-dark hover:bg-shu-soft disabled:border-line disabled:text-muted disabled:hover:bg-paper"
+          >
+            {group.label} {count}곳
+          </button>
+        );
+      })}
     </div>
   );
 }

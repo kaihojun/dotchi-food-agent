@@ -22,11 +22,12 @@ export default function PlacePanel({
   onClose,
 }: Props) {
   // 검색한 장소는 왼쪽(검색창 아래), 추천 가게는 오른쪽에 띄운다.
+  // 지도가 좁으면 검색창을 가리지 않도록 그 아래에 두고, 넓으면 검색창 옆의 남는 자리에 둔다.
   // 휴대폰에서는 추천 가게를 전체 화면으로 띄운다. 검색한 장소는 지도를 가리므로 띄우지 않는다
   const position =
     side === "left"
       ? "absolute left-4 top-32 bottom-8 hidden w-80 rounded-lg md:flex"
-      : "fixed inset-0 flex md:absolute md:inset-y-4 md:left-auto md:right-4 md:w-[360px] md:rounded-lg";
+      : "fixed inset-0 flex md:absolute md:bottom-4 md:left-auto md:right-4 md:top-28 md:w-80 md:rounded-lg md:@[43rem]:top-4 md:@[43rem]:w-[min(360px,calc(100%-23rem))]";
 
   return (
     <section

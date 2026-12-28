@@ -84,7 +84,10 @@ export default function Home() {
       );
       return !reset && known ? current : nextPlaces;
     });
-    setSelected(null);
+    // 같은 가게가 다시 나오면 정보창을 그대로 둬서 구글에 다시 요청하지 않는다
+    setSelected((current) =>
+      nextPlaces.some((place) => place.id === current?.id) ? current : null,
+    );
     setFocus(null);
   }
 
@@ -112,8 +115,9 @@ export default function Home() {
     <APIProvider apiKey={API_KEY} language="ko">
       <main className="flex h-dvh flex-col md:flex-row">
         <div
-          className={`relative overflow-hidden md:visible md:h-full md:flex-1 ${
-            mapOpen ? "h-[45%]" : "invisible h-0"
+          className={`relative overflow-hidden md:visible md:h-full md:flex-1 md:@container ${
+            // 휴대폰에서 가게를 보는 동안에는 카드가 다 보이도록 지도를 줄인다
+            !mapOpen ? "invisible h-0" : focus ? "h-1/4" : "h-[45%]"
           }`}
         >
           <Map
@@ -161,8 +165,10 @@ export default function Home() {
           </Map>
           <MapFocus focus={focus} />
           <div className="absolute left-4 top-4 w-80 max-w-[calc(100%-2rem)] text-sm text-ink">
-            <PlaceSearch key={searchKey} onSelect={movePin} />
-            <div className="mt-2 flex items-center gap-2">
+            <div className={`mb-2 ${focus ? "max-md:hidden" : ""}`}>
+              <PlaceSearch key={searchKey} onSelect={movePin} />
+            </div>
+            <div className="flex items-center gap-2">
               <p className="min-w-0 truncate rounded bg-paper px-3 py-1.5 shadow">
                 기준: {pinName}
               </p>

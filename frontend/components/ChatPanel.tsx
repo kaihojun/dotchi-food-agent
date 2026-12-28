@@ -107,7 +107,7 @@ type Props = {
   onRestore: () => void;
   onMoved: (pin: Pin, name: string) => void;
   onSelectPlace: (place: Place) => void;
-  onViewPlace: (place: Place) => void; // 카드를 넘겨서 보고 있는 가게
+  onViewPlace: (place: Place) => void; // 넘기거나 추천받아 보고 있는 가게
 };
 
 export default function ChatPanel({
@@ -148,6 +148,17 @@ export default function ChatPanel({
     }
   }, [messages, loading, waitingCards]);
 
+  // 추천이나 선택한 가게, 하나만 나온 가게도 지도가 따라간다. 여러 곳이면 CardSlider가 알린다
+  useEffect(() => {
+    const last = messages.at(-1);
+    if (!last?.places?.length) return;
+    const main = readShown(last)?.main.number;
+    const place = main
+      ? last.places.find((item) => item.number === main)
+      : last.places.length === 1 && last.places[0];
+    if (place) onViewPlace(place);
+  }, [messages, onViewPlace]);
+
   function addMessage(message: Message) {
     setMessages((previous) => [...previous, message]);
   }
@@ -165,6 +176,9 @@ export default function ChatPanel({
     setMessages([WELCOME]);
     onPlaces([], true);
     onSearched(null);
+    // 마지막으로 본 가게에 가 있던 지도를 기준 핀으로 되돌린다
+    map?.panTo(pin);
+    map?.setZoom(15);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
