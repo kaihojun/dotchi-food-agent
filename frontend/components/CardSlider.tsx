@@ -1,0 +1,111 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import type { Pin, Place } from "@/components/ChatPanel";
+import PlaceCard from "@/components/PlaceCard";
+
+const SETTLE_MS = 300;
+
+type Props = {
+  places: Place[];
+  origin?: Pin;
+  selectedId?: string;
+  onSelect: (place: Place) => void;
+  onView?: (place: Place) => void; // 넘기기를 멈추고 보고 있는 가게
+};
+
+/** 비교할 카드를 한 장씩 옆으로 넘겨 본다. */
+export default function CardSlider({
+  places,
+  origin,
+  selectedId,
+  onSelect,
+  onView,
+}: Props) {
+  const listRef = useRef<HTMLUListElement>(null);
+  const [index, setIndex] = useState(0);
+  const count = places.length;
+
+  // 카드가 멈춘 뒤에 알린다. 빠르게 지나친 가게의 정보까지 구글에 요청하지 않기 위해서다
+  useEffect(() => {
+    if (!onView) return;
+    const timer = setTimeout(() => onView(places[index]), SETTLE_MS);
+    return () => clearTimeout(timer);
+  }, [index, places, onView]);
+
+  // 지도의 번호를 눌러 가게를 고르면 그 카드로 넘긴다
+  useEffect(() => {
+    const target = places.findIndex((place) => place.id === selectedId);
+    if (target >= 0) showCard(listRef.current, target);
+  }, [selectedId, places]);
+
+  function handleScroll() {
+    const list = listRef.current;
+    if (!list || list.clientWidth === 0) return;
+    const next = Math.round(list.scrollLeft / list.clientWidth);
+    setIndex(Math.min(Math.max(next, 0), count - 1));
+  }
+
+  const arrow =
+    "flex h-10 w-10 items-center justify-center rounded-full border border-line-strong bg-paper text-xl leading-none hover:bg-sand disabled:opacity-40 disabled:hover:bg-paper";
+
+  return (
+    <div className="-mx-4">
+      <ul
+        ref={listRef}
+        onScroll={handleScroll}
+        aria-label={`비교할 가게 ${count}곳`}
+        className="relative flex snap-x snap-mandatory overflow-x-auto py-1 [scrollbar-width:none]"
+      >
+        {places.map((place, order) => (
+          <li
+            key={place.id}
+            inert={order !== index} // 화면 밖의 카드는 Tab 키로 가지 않게 한다
+            className="flex w-full shrink-0 snap-center px-4"
+          >
+            <PlaceCard
+              place={place}
+              origin={origin}
+              selected={place.id === selectedId}
+              onSelect={onSelect}
+            />
+          </li>
+        ))}
+      </ul>
+      <div className="mt-1 flex items-center justify-center gap-4 text-sm">
+        <button
+          onClick={() => showCard(listRef.current, index - 1)}
+          disabled={index === 0}
+          aria-label="이전 가게"
+          className={arrow}
+        >
+          ‹
+        </button>
+        <p
+          aria-live="polite"
+          aria-label="보고 있는 카드"
+          className="min-w-10 text-center tabular-nums"
+        >
+          {index + 1} / {count}
+        </p>
+        <button
+          onClick={() => showCard(listRef.current, index + 1)}
+          disabled={index === count - 1}
+          aria-label="다음 가게"
+          className={arrow}
+        >
+          ›
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function showCard(list: HTMLUListElement | null, index: number) {
+  if (!list) return;
+  const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
+  list.scrollTo({
+    left: index * list.clientWidth,
+    behavior: reduced ? "auto" : "smooth",
+  });
+}

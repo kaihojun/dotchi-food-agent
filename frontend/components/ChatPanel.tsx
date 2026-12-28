@@ -2,10 +2,18 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { useMap } from "@vis.gl/react-google-maps";
+import CardSlider from "@/components/CardSlider";
+import DecisionView from "@/components/DecisionView";
+import { Noren } from "@/components/Logo";
 import GroupChoice from "@/components/GroupChoice";
 import PlaceCard from "@/components/PlaceCard";
+import QuickReplies from "@/components/QuickReplies";
 import ReplyText from "@/components/ReplyText";
 import SavedList from "@/components/SavedList";
+import StaleNotice from "@/components/StaleNotice";
+import Waiting from "@/components/Waiting";
+import { sameBasis, type Basis } from "@/lib/basis";
+import { quickReplies, readDecision, type QuickReply } from "@/lib/reply";
 import { useSaved } from "@/lib/saved";
 
 const API_URL = "http://127.0.0.1:8000";
@@ -48,7 +56,9 @@ export type Choices = {
   show_open_only: boolean;
 };
 
-export type Choice = { group: Group["group"]; open_only: boolean };
+export type Choice = { group: Group["group"] | "전체"; open_only: boolean };
+
+type Sent = { text: string; choice?: Choice };
 
 type Message = {
   role: "user" | "dotchi";
@@ -56,35 +66,72 @@ type Message = {
   places?: Place[];
   origin?: Pin; // 이 답변의 거리를 잰 위치
   choices?: Choices | null; // 첫 질문의 버튼
+  basis?: Basis | null; // 이 답변의 가게를 찾은 조건
+  failed?: Sent; // 답을 받지 못한 말. 다시 보낼 때 쓴다
 };
 
 const WELCOME: Message = {
   role: "dotchi",
-  text: "무엇을 먹고 싶으세요?\n- 지도의 핀 주변에서 찾아요\n- \"시부야에서 라멘\"처럼 지역을 말해도 돼요",
+  text: "무엇을 먹고 싶으세요?\n- 음식을 고르면 근처 맛집을 비교해 드려요\n- \"시부야에서 라멘\"처럼 지역을 말해도 돼요",
 };
+
+const EXAMPLES: QuickReply[] = [
+  { label: "라멘", text: "라멘 먹고 싶어" },
+  { label: "초밥", text: "초밥 먹고 싶어" },
+  { label: "돈카츠", text: "돈카츠 먹고 싶어" },
+  { label: "야키니쿠", text: "야키니쿠 먹고 싶어" },
+  { label: "이자카야", text: "이자카야 찾아줘" },
+  { label: "카페", text: "카페 찾아줘" },
+];
+
+/** 추천이나 선택이 담긴 답을 나눈다. 그 가게의 카드가 없으면 글 그대로 보여준다. */
+function readShown(message: Message) {
+  if (message.role === "user") return null;
+  const decision = readDecision(message.text);
+  const hasCard = message.places?.some(
+    (place) => place.number === decision?.main.number,
+  );
+  return hasCard ? decision : null;
+}
 
 type Props = {
   pin: Pin;
+  pinName: string;
   radius: number;
+  mapOpen: boolean; // 휴대폰에서 지도를 펼쳤는지
+  onToggleMap: () => void;
   selectedId?: string;
+  isStale: boolean; // 지도의 가게를 찾은 뒤 핀이나 반경이 바뀌었는지
   onPlaces: (places: Place[], reset: boolean) => void;
+  onSearched: (basis: Basis | null) => void;
+  onRestore: () => void;
   onMoved: (pin: Pin, name: string) => void;
   onSelectPlace: (place: Place) => void;
+  onViewPlace: (place: Place) => void; // 카드를 넘겨서 보고 있는 가게
 };
 
 export default function ChatPanel({
   pin,
+  pinName,
   radius,
+  mapOpen,
+  onToggleMap,
   selectedId,
+  isStale,
   onPlaces,
+  onSearched,
+  onRestore,
   onMoved,
   onSelectPlace,
+  onViewPlace,
 }: Props) {
   const threadId = useRef("");
   const map = useMap();
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  // 인기, 숨은 버튼을 누르면 다음에는 카드가 나온다
+  const [waitingCards, setWaitingCards] = useState(false);
   const savedCount = useSaved().length;
   const [showSaved, setShowSaved] = useState(false);
   // 한 번 연 목록은 숨기기만 한다. 열 때마다 구글에 다시 요청하지 않기 위해서다
@@ -92,17 +139,24 @@ export default function ChatPanel({
   const lastRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  // 카드가 있는 답변은 첫 카드부터 보이게 하고, 나머지는 맨 아래로 내린다
+  // 카드가 있거나 카드 자리를 보여줄 때는 그 위쪽부터, 나머지는 맨 아래가 보이게 한다
   useEffect(() => {
-    if (messages.at(-1)?.places?.length) {
+    if (messages.at(-1)?.places?.length || (loading && waitingCards)) {
       lastRef.current?.scrollIntoView({ block: "start" });
     } else {
       endRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [messages, loading]);
+  }, [messages, loading, waitingCards]);
 
   function addMessage(message: Message) {
     setMessages((previous) => [...previous, message]);
+  }
+
+  /** 전에 같은 조건으로 찾은 적이 있으면 그때의 위치 이름을 쓴다. */
+  function findName(searched: Omit<Basis, "name">) {
+    return messages.find(
+      (message) => message.basis && sameBasis(message.basis, searched),
+    )?.basis?.name;
   }
 
   // 대화 번호를 비우면 서버도 새 대화로 시작한다. 핀과 저장한 가게는 그대로 둔다
@@ -110,6 +164,7 @@ export default function ChatPanel({
     threadId.current = "";
     setMessages([WELCOME]);
     onPlaces([], true);
+    onSearched(null);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -120,13 +175,18 @@ export default function ChatPanel({
     send(text);
   }
 
-  async function send(text: string, choice?: Choice) {
+  /** retry면 실패한 말과 오류 안내를 지우고 같은 말을 다시 보낸다. */
+  async function send(text: string, choice?: Choice, retry = false) {
     if (!threadId.current) threadId.current = crypto.randomUUID();
 
     // 실패하면 버튼을 다시 보여주기 위해 기억해 둔다
     const choices = messages.at(-1)?.choices;
 
-    addMessage({ role: "user", text });
+    setMessages((previous) => [
+      ...(retry ? previous.slice(0, -2) : previous),
+      { role: "user", text },
+    ]);
+    setWaitingCards(Boolean(choice));
     setLoading(true);
 
     try {
@@ -148,17 +208,24 @@ export default function ChatPanel({
         places: Place[];
         choices: Choices | null;
         moved: (Pin & { name: string }) | null;
+        searched: Omit<Basis, "name"> | null;
       } = await response.json();
       const origin = data.moved
         ? { lat: data.moved.lat, lng: data.moved.lng }
         : pin;
+      const basis = data.searched && {
+        ...data.searched,
+        name: findName(data.searched) ?? data.moved?.name ?? pinName,
+      };
       addMessage({
         role: "dotchi",
         text: data.reply,
         places: data.places,
         origin,
         choices: data.choices,
+        basis,
       });
+      onSearched(basis);
       if (data.moved) {
         onMoved(origin, data.moved.name);
         map?.panTo(origin);
@@ -168,8 +235,9 @@ export default function ChatPanel({
     } catch {
       addMessage({
         role: "dotchi",
-        text: "답변을 가져오지 못했어요. 잠시 후 다시 보내주세요.",
+        text: "답변을 가져오지 못했어요. 잠시 후 다시 보내 주세요.",
         choices,
+        failed: { text, choice },
       });
     } finally {
       setLoading(false);
@@ -177,14 +245,24 @@ export default function ChatPanel({
   }
 
   return (
-    <section className="flex h-full flex-col bg-white text-black">
-      <header className="flex items-center justify-between border-b p-4">
-        <h1 className="mr-auto text-xl font-bold">Dotchi</h1>
+    <section className="flex h-full flex-col bg-cream text-ink">
+      <header className="flex items-center gap-2 whitespace-nowrap bg-shu px-4 py-3 text-white">
+        <h1 className="mr-auto flex items-center gap-2 font-display text-xl font-bold">
+          <Noren className="h-5 w-6 shrink-0" />
+          Dotchi
+        </h1>
+        <button
+          onClick={onToggleMap}
+          aria-expanded={mapOpen}
+          className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink md:hidden"
+        >
+          {mapOpen ? "지도 접기" : "지도 보기"}
+        </button>
         {!showSaved && messages.length > 1 && (
           <button
             onClick={startOver}
             disabled={loading}
-            className="mr-2 rounded bg-gray-100 px-3 py-1 text-sm hover:bg-gray-200 disabled:opacity-50"
+            className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink disabled:opacity-50"
           >
             새로 찾기
           </button>
@@ -194,9 +272,15 @@ export default function ChatPanel({
             setShowSaved(!showSaved);
             setOpenedSaved(true);
           }}
-          className="rounded bg-gray-100 px-3 py-1 text-sm hover:bg-gray-200"
+          className="rounded bg-shu-dark px-3 py-1.5 text-sm hover:bg-ink"
         >
-          {showSaved ? "대화로 돌아가기" : `저장한 가게 ${savedCount}`}
+          {showSaved ? (
+            "대화로 돌아가기"
+          ) : (
+            <>
+              저장<span className="max-md:sr-only">한 가게</span> {savedCount}
+            </>
+          )}
         </button>
       </header>
 
@@ -211,43 +295,132 @@ export default function ChatPanel({
       <div
         className={`flex flex-1 flex-col gap-3 overflow-y-auto p-4 ${showSaved ? "hidden" : ""}`}
       >
-        {messages.map((message, index) => (
-          <div
-            key={index}
-            ref={index === messages.length - 1 ? lastRef : undefined}
-            className="flex scroll-mt-4 flex-col gap-2"
-          >
-            {message.places?.map((place) => (
-              <PlaceCard
-                key={place.id}
-                place={place}
-                origin={message.origin}
-                selected={place.id === selectedId}
-                onSelect={onSelectPlace}
-              />
-            ))}
-            {message.role === "user" ? (
-              <p className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-rose-600 px-4 py-2 text-white">
-                {message.text}
+        {messages.map((message, index) => {
+          const isLast = index === messages.length - 1;
+          const decision = readShown(message);
+          // 지금의 핀, 반경과 다른 조건으로 찾은 가게는 흐리게 보여준다
+          const oldBasis =
+            (message.places?.length || message.choices) &&
+            message.basis &&
+            !sameBasis(message.basis, { pin, radius })
+              ? message.basis
+              : null;
+          return (
+            <div
+              key={index}
+              ref={isLast ? lastRef : undefined}
+              className="flex scroll-mt-4 flex-col gap-2"
+            >
+              {oldBasis && (
+                <p className="text-xs font-bold text-muted">
+                  이전 결과 · {oldBasis.name} 주변 {oldBasis.radius}m
+                </p>
+              )}
+              <div
+                className={`flex flex-col gap-2 ${oldBasis ? "opacity-50" : ""}`}
+              >
+                {message.role === "user" ? (
+                  <p className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-ink px-4 py-2 text-white">
+                    {message.text}
+                  </p>
+                ) : decision ? (
+                  <DecisionView
+                    decision={decision}
+                    places={message.places ?? []}
+                    origin={message.origin}
+                    selectedId={selectedId}
+                    onSelect={onSelectPlace}
+                  />
+                ) : (
+                  <>
+                    {message.places && message.places.length > 1 ? (
+                      <CardSlider
+                        places={message.places}
+                        origin={message.origin}
+                        selectedId={selectedId}
+                        onSelect={onSelectPlace}
+                        // 지난 카드를 넘길 때는 지도의 번호와 다른 가게일 수 있다
+                        onView={isLast ? onViewPlace : undefined}
+                      />
+                    ) : (
+                      message.places?.map((place) => (
+                        <PlaceCard
+                          key={place.id}
+                          place={place}
+                          origin={message.origin}
+                          selected={place.id === selectedId}
+                          onSelect={onSelectPlace}
+                        />
+                      ))
+                    )}
+                    <ReplyText text={message.text} />
+                  </>
+                )}
+              </div>
+              {isLast && message.failed && (
+                <button
+                  onClick={() => {
+                    const { text, choice } = message.failed!;
+                    send(text, choice, true);
+                  }}
+                  className="self-start rounded-full bg-shu px-4 py-2 text-sm font-bold text-white hover:bg-shu-dark"
+                >
+                  다시 보내기
+                </button>
+              )}
+              {/* 지난 질문의 버튼은 숨긴다. 조건이 바뀌면 옛 후보의 수라서 함께 숨긴다 */}
+              {isLast && message.choices && !oldBasis && (
+                <GroupChoice choices={message.choices} onChoose={send} />
+              )}
+              {isLast && message.role === "dotchi" && !message.choices && (
+                <QuickReplies
+                  label="빠른 답변"
+                  replies={quickReplies(message.text)}
+                  onReply={send}
+                />
+              )}
+            </div>
+          );
+        })}
+        {messages.length === 1 && (
+          <div className="flex flex-col gap-2">
+            {/* 휴대폰은 대화창이 짧아서 음식 버튼이 바로 보이도록 이름 소개를 뺀다 */}
+            <div className="hidden flex-col items-center gap-3 py-10 text-center md:flex">
+              <Noren className="h-16 w-20 text-shu" />
+              <p className="font-display text-2xl font-bold">오늘은 어느 쪽?</p>
+              <p className="text-sm text-muted">
+                돗치(どっち)는 일본어로 &lsquo;어느 쪽&rsquo;이라는 뜻이에요.
+                <br />
+                고민되는 맛집을 나란히 비교해 드려요.
               </p>
-            ) : (
-              <ReplyText text={message.text} />
-            )}
-            {/* 지난 질문의 버튼은 숨긴다 */}
-            {message.choices && index === messages.length - 1 && (
-              <GroupChoice choices={message.choices} onChoose={send} />
-            )}
+            </div>
+            <p className="text-sm text-muted">
+              {pinName} 주변 {radius}m에서 찾기
+            </p>
+            <QuickReplies label="음식 예시" replies={EXAMPLES} onReply={send} />
           </div>
-        ))}
-        {loading && (
-          <p className="self-start text-gray-500">맛집을 비교하고 있어요...</p>
         )}
+        {loading && <Waiting withCards={waitingCards} />}
         <div ref={endRef} />
       </div>
 
+      {isStale && !loading && !showSaved && (
+        <StaleNotice
+          pinName={pinName}
+          radius={radius}
+          onSearch={() => send("바꾼 위치와 반경에서 다시 찾아 주세요")}
+          onRestore={() => {
+            onRestore();
+            // 지도도 원래 핀으로 옮긴다
+            const basis = messages.findLast((message) => message.basis)?.basis;
+            if (basis) map?.panTo(basis.pin);
+          }}
+        />
+      )}
+
       <form
         onSubmit={handleSubmit}
-        className={`flex gap-2 border-t p-4 ${showSaved ? "hidden" : ""}`}
+        className={`flex gap-2 border-t border-line bg-paper p-4 ${showSaved ? "hidden" : ""}`}
       >
         <input
           value={input}
@@ -255,11 +428,11 @@ export default function ChatPanel({
           maxLength={MAX_MESSAGE}
           placeholder="예: 아부라소바 먹고 싶어"
           aria-label="메시지"
-          className="min-w-0 flex-1 rounded border px-3 py-2"
+          className="min-w-0 flex-1 rounded border border-line-strong px-3 py-2"
         />
         <button
           disabled={loading}
-          className="rounded bg-rose-600 px-4 py-2 text-white disabled:opacity-50"
+          className="rounded bg-shu px-4 py-2 text-white disabled:opacity-50"
         >
           보내기
         </button>

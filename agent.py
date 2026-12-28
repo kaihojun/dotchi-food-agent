@@ -152,7 +152,7 @@ class State(MessagesState):
     moved_to: str | None  # 이번 메시지에서 AI가 핀을 옮긴 곳의 이름
     moves: int  # 이번 메시지에서 핀을 옮기려 한 횟수
     searches: int  # 이번 메시지에서 구글을 검색한 횟수
-    last_search: dict  # 마지막으로 찾은 음식(topic)과 핀
+    last_search: dict  # 마지막으로 찾은 음식(topic)과 핀, 그때 사용자가 고른 반경
     shown: list  # 화면에 번호를 붙여 보여준 가게의 no. 첫 번째가 화면의 1번이다
     ask: str | None  # 카드와 함께 물어볼 비교 질문
     follow_up: str | None  # 마지막 답변 끝에 코드가 붙인 꼬리 질문
@@ -353,7 +353,10 @@ def search_restaurants(
     topic = similar_to or food
     found = [
         p for p in state["candidates"]
-        if p["topic"] == topic and p["searched_from"] == pin
+        # 고른 반경이 바뀌면 새로 모은다. 옛 반경의 먼 가게가 섞이지 않게 하기 위해서다
+        if p["topic"] == topic
+        and p["searched_from"] == pin
+        and p["chosen_radius"] == state["radius"]
     ]
     found_ids = {place["id"] for place in found}
     counts = {group: sum(p["group"] == group for p in found) for group in GROUP_LIMITS}
@@ -396,6 +399,7 @@ def search_restaurants(
             "topic": topic,
             "category": category,
             "searched_from": pin,
+            "chosen_radius": state["radius"],
             "distance_m": distance,
         })
 
@@ -407,7 +411,7 @@ def search_restaurants(
         + judge(found + new, radius_m, MAX_SEARCHES - searches - 1),
         candidates=new,
         searches=searches + 1,
-        last_search={"topic": topic, "pin": pin},
+        last_search={"topic": topic, "pin": pin, "radius": runtime.state["radius"]},
     )
 
 
@@ -446,12 +450,19 @@ def group_question(found: list[dict], user_radius: int, visit: str) -> dict:
 
 
 def last_found(state: dict) -> list[dict]:
-    """마지막으로 찾은 음식과 위치의 후보만 고른다."""
+    """마지막으로 찾은 음식, 위치, 반경의 후보만 고른다."""
     last = state.get("last_search") or {}
     return [
         p for p in state["candidates"]
-        if p["topic"] == last.get("topic") and p["searched_from"] == last.get("pin")
+        if p["topic"] == last.get("topic")
+        and p["searched_from"] == last.get("pin")
+        and p["chosen_radius"] == last.get("radius")
     ]
+
+
+def groups_of(places: list[dict], numbers: list[int]) -> set[str]:
+    """번호로 고른 가게들이 속한 그룹을 모은다."""
+    return {place["group"] for place in places if place["no"] in numbers}
 
 
 def one_group_notice(state: dict) -> str | None:
@@ -491,11 +502,17 @@ def ask_group(
     now = japan_now()
     numbers = [
         p["no"] for p in found
-        if p["group"] == answer["group"]
+        if answer["group"] in (p["group"], "전체")
         and (not answer["open_only"] or open_status(p["hours"], now) == "영업 중")
     ]
-    picked = f"{answer['group']} 가게" + (", 지금 영업 중인 곳만" if answer["open_only"] else "")
-    return reply(f"사용자가 고른 것: {picked}\n비교할 수 있는 후보: {numbers}{current}", allowed=numbers)
+    picked = "인기든 숨은이든 상관없음" if answer["group"] == "전체" else f"{answer['group']} 가게"
+    if answer["open_only"]:
+        picked += ", 지금 영업 중인 곳만"
+    # 상관없다고 하면 두 그룹을 견줘 볼 수 있게 섞는다
+    mix = "\n인기 가게와 숨은 가게를 적어도 한 곳씩 골라라." if len(groups_of(found, numbers)) > 1 else ""
+    return reply(
+        f"사용자가 고른 것: {picked}\n비교할 수 있는 후보: {numbers}{mix}{current}", allowed=numbers
+    )
 
 
 def compare_question(
@@ -541,6 +558,13 @@ def write_cards(
     elif not_picked:
         update = {}
         result = f"거절: {not_picked}번은 사용자가 고르지 않았다. {allowed} 안에서 골라 전부 다시 써라."
+    elif allowed and (
+        missing := groups_of([*by_no.values()], allowed)
+        - groups_of([*by_no.values()], [card.no for card in cards])
+    ):
+        # 그룹을 하나만 골랐으면 allowed도 한 그룹이라 여기에 걸리지 않는다
+        update = {}
+        result = f"거절: {', '.join(missing)} 가게가 빠졌다. 인기 가게와 숨은 가게를 적어도 한 곳씩 넣어 전부 다시 써라."
     elif visit_date and visit_date < japan_now().date():
         update = {}
         result = f"거절: {visit_date}은 지난 날짜다. 날짜를 확인해 다시 써라."
@@ -792,10 +816,13 @@ def chat(
     if not choices and result.get("follow_up"):
         text = f"{text.rstrip()}\n{result['follow_up']}"
     moved_to = result.get("moved_to")
+    last_search = result.get("last_search")
     return {
         "reply": re.sub(r"^ +", "", text, flags=re.MULTILINE),
         # AI가 핀을 옮겼으면 화면의 지도도 따라 옮긴다
         "moved": {**result["pin"], "name": moved_to} if moved_to else None,
         "places": places,
         "choices": choices,
+        # 어느 핀과 반경으로 찾은 결과인지. 화면이 조건이 바뀐 것을 알아차리는 데 쓴다
+        "searched": {key: last_search[key] for key in ("pin", "radius")} if last_search else None,
     }

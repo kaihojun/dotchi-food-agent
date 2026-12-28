@@ -3,14 +3,14 @@ export default function ReplyText({ text }: { text: string }) {
   const lines = text.split("\n").filter((line) => line.trim());
 
   return (
-    <div className="flex max-w-[90%] flex-col gap-1.5 self-start rounded-2xl bg-gray-100 px-4 py-3">
+    <div className="flex max-w-[90%] flex-col gap-1.5 self-start rounded-2xl bg-sand px-4 py-3">
       {lines.map((line, index) => {
         // "(1) 토핑을 골라 먹는 재미" → 카드, 지도와 같은 번호 표시
         const numbered = line.match(/^\((\d+)\)\s*(.+)$/);
         if (numbered) {
           return (
             <p key={index} className="flex items-start gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-black text-xs font-bold text-white">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
                 {numbered[1]}
               </span>
               <span className="min-w-0">{numbered[2]}</span>

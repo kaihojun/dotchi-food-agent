@@ -88,6 +88,30 @@ class GroupTest(unittest.TestCase):
         self.send("인기 가게", {"group": "인기", "open_only": True})
         self.assertIn("지금 영업 중인 곳만\n비교할 수 있는 후보: [1]", llm.received[2][-1].text)
 
+    def test_둘_다_상관없으면_두_그룹을_섞는다(self):
+        llm = self.use(
+            search(), call("ask_group"),
+            call("write_cards", cards=CARDS[1:]),  # 숨은 가게만 골랐다
+            call("write_cards", cards=CARDS[:2]),
+            AIMessage("[1] [2]"),
+        )
+        self.send()
+        result = self.send("둘 다 상관없어요", {"group": "전체", "open_only": False})
+        self.assertIn("비교할 수 있는 후보: [1, 2, 3]\n인기 가게와 숨은 가게를", llm.received[2][-1].text)
+        self.assertIn("거절: 인기 가게가 빠졌다", llm.received[3][-1].text)
+        self.assertIn("카드 저장", llm.received[4][-1].text)
+        self.assertEqual(len(result["places"]), 2)
+
+    def test_둘_다에서_영업_중만_고르면_남은_그룹만_쓴다(self):
+        llm = self.use(
+            search(), call("ask_group"), call("write_cards", cards=CARDS[:1]), AIMessage("[1]")
+        )
+        self.send()
+        self.send("둘 다 상관없어요", {"group": "전체", "open_only": True})
+        self.assertIn("비교할 수 있는 후보: [1]", llm.received[2][-1].text)
+        self.assertNotIn("적어도 한 곳씩", llm.received[2][-1].text)
+        self.assertIn("카드 저장", llm.received[3][-1].text)
+
     def test_글로_답하면_그대로_AI에게_전한다(self):
         llm = self.use(search(), call("ask_group"), AIMessage("끝"))
         self.send()

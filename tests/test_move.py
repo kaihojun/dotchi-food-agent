@@ -47,8 +47,8 @@ class MoveTest(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
 
-    def send(self, message, pin=SHINJUKU, choice=None):
-        return agent.chat(self.thread, message, pin, 500, choice)
+    def send(self, message, pin=SHINJUKU, choice=None, radius=500):
+        return agent.chat(self.thread, message, pin, radius, choice)
 
     def test_질문_중에_지역을_바꾸면_그곳에서_다시_찾는다(self):
         self.use(search(), call("ask_group"), move(), search(), call("ask_group"),
@@ -67,6 +67,25 @@ class MoveTest(unittest.TestCase):
         result = self.send("숨은", SHIBUYA, {"group": "숨은", "open_only": False})
         self.assertIsNone(result["moved"])
         self.assertEqual(len(result["places"]), 1)
+
+    def test_실제로_찾은_핀과_반경을_알려준다(self):
+        self.use(search(), AIMessage("끝"), AIMessage("네"), search(), AIMessage("끝"))
+        old = {"pin": SHINJUKU, "radius": 500}
+        self.assertEqual(self.send("아부라소바")["searched"], old)
+        # 핀을 옮기고 말만 했으면 아직 옛 조건의 결과다
+        self.assertEqual(self.send("고마워", SHIBUYA)["searched"], old)
+        self.assertEqual(self.send("다시 찾아", SHIBUYA)["searched"], {**old, "pin": SHIBUYA})
+
+    def test_반경을_줄여_다시_찾으면_먼_가게는_세지_않는다(self):
+        near = call("search_restaurants", food="油そば", radius_m=300)
+        self.use(search(), call("ask_group"), near, call("ask_group"))
+        counts = lambda result: [g["count"] for g in result["choices"]["groups"]]
+        self.assertEqual(counts(self.send("아부라소바")), [1, 2])
+        self.assertEqual(counts(self.send("다시 찾아", radius=300)), [1, 1])
+
+    def test_찾기_전에는_조건이_없다(self):
+        self.use(AIMessage("안녕하세요"))
+        self.assertIsNone(self.send("안녕")["searched"])
 
     def test_옛_위치의_가게로는_카드를_쓰지_못한다(self):
         self.use(search(), move(), call("write_cards", cards=[CARDS[0]]), AIMessage("끝"))

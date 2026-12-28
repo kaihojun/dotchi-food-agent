@@ -44,7 +44,7 @@ export default function GooglePlace({ placeId, compact = false }: Props) {
 
   if (failed) {
     return (
-      <p role="alert" className="p-4 text-sm text-gray-600">
+      <p role="alert" className="p-4 text-sm text-muted">
         구글에서 가게 정보를 불러오지 못했어요. 가게가 없어졌거나 하루 사용
         한도를 넘었을 수 있어요.
       </p>

@@ -31,7 +31,7 @@ class Pin(BaseModel):
 class Choice(BaseModel):
     """첫 질문에서 누른 버튼"""
 
-    group: Literal["인기", "숨은"]
+    group: Literal["인기", "숨은", "전체"]
     open_only: bool = False
 
 

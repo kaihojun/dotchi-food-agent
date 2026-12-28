@@ -21,16 +21,19 @@ export default function PlacePanel({
   distance,
   onClose,
 }: Props) {
-  // 검색한 장소는 왼쪽(검색창 아래), 추천 가게는 오른쪽에 띄운다
+  // 검색한 장소는 왼쪽(검색창 아래), 추천 가게는 오른쪽에 띄운다.
+  // 휴대폰에서는 추천 가게를 전체 화면으로 띄운다. 검색한 장소는 지도를 가리므로 띄우지 않는다
   const position =
-    side === "left" ? "left-4 top-32 bottom-28 w-80" : "inset-y-4 right-4 w-[360px]";
+    side === "left"
+      ? "absolute left-4 top-32 bottom-8 hidden w-80 rounded-lg md:flex"
+      : "fixed inset-0 flex md:absolute md:inset-y-4 md:left-auto md:right-4 md:w-[360px] md:rounded-lg";
 
   return (
     <section
       aria-label={`${name} 정보`}
-      className={`absolute z-10 flex max-w-[calc(100%-2rem)] flex-col overflow-hidden rounded-lg bg-white text-black shadow-lg ${position}`}
+      className={`visible z-20 flex-col overflow-hidden bg-paper text-ink shadow-lg ${position}`}
     >
-      <div className="flex items-center gap-2 border-b p-3">
+      <div className="flex items-center gap-2 border-b border-line p-3">
         <p className="flex-1 truncate text-sm">
           {distance === undefined ? name : `기준 위치에서 ${distance}m`}
         </p>
@@ -38,14 +41,14 @@ export default function PlacePanel({
           href={directionsUrl(placeId, name, origin)}
           target="_blank"
           rel="noreferrer"
-          className="rounded bg-rose-600 px-3 py-1 text-sm text-white"
+          className="rounded bg-shu px-3 py-1 text-sm text-white"
         >
           길찾기
         </a>
         <button
           onClick={onClose}
           aria-label="닫기"
-          className="rounded bg-gray-100 px-3 py-1 text-sm"
+          className="rounded bg-sand px-3 py-1 text-sm"
         >
           ✕
         </button>
