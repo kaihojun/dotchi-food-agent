@@ -219,7 +219,7 @@ class ChatTest(unittest.TestCase):
         self.assertIn("18:00", llm.received[-1][-1].text)
 
     def test_반경_이야기는_카드에서_뺀다(self):
-        card = {"no": 1, "cons": ["고른 반경 밖(약 516m)", "예약 불가"]}
+        card = {"no": 1, "fits_food": True, "cons": ["고른 반경 밖(약 516m)", "예약 불가"]}
         self.use(ScriptedLLM(search(), call("write_cards", cards=[card]), AIMessage("[1]")))
         self.assertEqual(self.send("아부라소바")["places"][0]["cons"], ["예약 불가"])
 
@@ -250,7 +250,7 @@ class ChatTest(unittest.TestCase):
 
     def test_검색에_없는_번호의_카드는_저장하지_않는다(self):
         llm = self.use(ScriptedLLM(
-            search(), call("write_cards", cards=[CARDS[0], {"no": 99}]), AIMessage("끝 [1]")
+            search(), call("write_cards", cards=[CARDS[0], {"no": 99, "fits_food": True}]), AIMessage("끝 [1]")
         ))
         result = self.send("아부라소바")
         self.assertIn("거절", llm.received[2][-1].text)

@@ -42,7 +42,7 @@ class FollowUpTest(unittest.TestCase):
         self.assertEqual(self.send("카드 돼?"), agent.ASK_MORE)
 
     def test_카페는_한_번만_권한다(self):
-        self.assertEqual(self.start(CHOOSE, CHOOSE), agent.ASK_CAFE)
+        self.assertEqual(self.start(CHOOSE, AIMessage(CHOOSE.text)), agent.ASK_CAFE)
         self.assertEqual(self.send("역시 2번"), agent.ASK_MORE)
 
     def test_인사로_끝낼_때는_묻지_않는다(self):
@@ -71,12 +71,11 @@ class FollowUpTest(unittest.TestCase):
 
 class OneGroupTest(unittest.TestCase):
     def test_한_그룹만_찾으면_첫_비교_질문에서만_알린다(self):
-        points = [{"no": 1, "point": "매운맛"}, {"no": 2, "point": "담백한 국물"}]
         cards = [{**CARDS[0], "no": no} for no in (1, 2)]
-        ask = lambda: call("ask_user", question="어느 쪽이 끌리세요?", points=points)
+        ask = lambda: call("write_cards", cards=cards, question="어느 쪽이 끌리세요?")
         llm = ScriptedLLM(
             call("search_restaurants", food="油そば", radius_m=500),
-            call("write_cards", cards=cards), ask(), ask(),
+            ask(), ask(),
         )
         thread = str(uuid.uuid4())
         hidden = lambda *args: fake_places()[1:]  # 숨은 가게 두 곳만 남긴다

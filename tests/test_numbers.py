@@ -20,11 +20,9 @@ class NumberTest(unittest.TestCase):
 
     def use(self, *responses):
         # 화면에는 no 3이 1번, no 2가 2번으로 나온다
-        points = [{"no": 3, "point": "매운맛"}, {"no": 2, "point": "담백한 국물"}]
         self.llm = ScriptedLLM(
             call("search_restaurants", food="油そば", radius_m=500),
-            call("write_cards", cards=CARDS[1:]),
-            call("ask_user", question="어느 쪽이 끌리세요?", points=points),
+            call("write_cards", cards=[CARDS[2], CARDS[1]], question="어느 쪽이 끌리세요?"),
             *responses,
         )
         patcher = patch.object(agent, "llm_with_tools", self.llm)

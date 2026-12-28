@@ -85,11 +85,9 @@ class MoveTest(unittest.TestCase):
         self.assertEqual(self.locate.call_count, 2)
 
     def test_비교_질문은_가게마다_한_줄로_보여준다(self):
-        points = [{"no": 2, "point": "담백한 국물"}, {"no": 3, "point": "고르는 매운맛"}]
-        self.use(search(), call("write_cards", cards=CARDS[1:]),
-                 call("ask_user", question="어느 쪽이 끌리세요?", points=points))
+        self.use(search(), call("write_cards", cards=CARDS[1:], question="어느 쪽이 끌리세요?"))
         result = self.send("숨은 가게")
-        self.assertEqual(result["reply"], "(1) 담백한 국물\n(2) 고르는 매운맛\n어느 쪽이 끌리세요?")
+        self.assertEqual(result["reply"], "(1) 담백한 국물\n(2) 매운맛 단계\n어느 쪽이 끌리세요?")
         self.assertEqual(len(result["places"]), 2)
 
 
