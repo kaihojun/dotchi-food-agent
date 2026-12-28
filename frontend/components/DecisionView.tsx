@@ -88,7 +88,7 @@ function OtherPlace({ place, reasons, origin, selected, onSelect }: OtherProps) 
       aria-label={`${place.number}번 ${place.name}`}
       className="flex items-start gap-2 rounded-2xl border border-line bg-paper p-3 text-sm"
     >
-      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
+      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-badge text-xs font-bold text-white">
         {place.number}
       </span>
       <div className="min-w-0 flex-1">

@@ -9,30 +9,44 @@ import {
   type MapMouseEvent,
 } from "@vis.gl/react-google-maps";
 import ChatPanel, { type Pin, type Place } from "@/components/ChatPanel";
-import MapFocus, { type Focus } from "@/components/MapFocus";
+import MapFocus from "@/components/MapFocus";
 import PlacePanel from "@/components/PlacePanel";
 import PlaceSearch from "@/components/PlaceSearch";
+import ReachCircle from "@/components/ReachCircle";
+import SavedMarkers, { Heart, Ripple } from "@/components/SavedMarkers";
 import { sameBasis, type Basis } from "@/lib/basis";
+import {
+  addChat,
+  closeChat,
+  newChat,
+  type Chat,
+  type ChatBook,
+} from "@/lib/chats";
 import { distanceM } from "@/lib/directions";
+import { useSaved, type SavedPlace } from "@/lib/saved";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const RADIUS_OPTIONS = [300, 500, 1000];
 const WIDE_SCREEN = "(min-width: 768px)"; // 테일윈드의 md
-const SHINJUKU = { lat: 35.6896, lng: 139.7006 };
 
 export default function Home() {
-  const [pin, setPin] = useState<Pin>(SHINJUKU);
-  const [pinName, setPinName] = useState("신주쿠역");
-  const [radius, setRadius] = useState(500);
-  const [places, setPlaces] = useState<Place[]>([]);
-  const [selected, setSelected] = useState<Place | null>(null);
-  // 지금 보고 있는 가게. 지도에서 가운데에 두고 번호를 강조한다
-  const [focus, setFocus] = useState<Focus | null>(null);
+  const [{ chats, currentId }, setBook] = useState<ChatBook>({
+    chats: [newChat(1)],
+    currentId: 1,
+  });
+  // 지도는 하나만 두고, 보고 있는 채팅의 핀과 가게를 보여준다
+  const chat = chats.find((item) => item.id === currentId) ?? chats[0];
+  const { pin, pinName, radius, places, selected, focus, basis } = chat;
+  const isStale = basis !== null && !sameBasis(basis, { pin, radius });
   // 카드를 넘길 때 정보창도 띄울지. 직접 닫으면 다시 열 때까지 띄우지 않는다
   const followInfo = useRef(true);
-  // 지금 보이는 가게를 찾은 조건. 핀이나 반경이 달라지면 옛 결과로 본다
-  const [basis, setBasis] = useState<Basis | null>(null);
-  const isStale = basis !== null && !sameBasis(basis, { pin, radius });
+
+  const saved = useSaved();
+  // 지도의 하트나 저장 목록에서 연 가게
+  const [openedSaved, setOpenedSaved] = useState<SavedPlace | null>(null);
+
+  // 지도에서 크게 보여줄 가게. 저장한 가게를 열었으면 그 가게가 먼저다
+  const activeId = openedSaved?.id ?? focus?.place.id;
 
   // 검색으로 고른 장소의 ID (지도를 눌러 고른 위치면 null)
   const [searchedId, setSearchedId] = useState<string | null>(null);
@@ -41,67 +55,125 @@ export default function Home() {
   // 휴대폰에서만 쓴다. 넓은 화면에서는 지도가 늘 보인다
   const [mapOpen, setMapOpen] = useState(true);
 
-  const movePin = useCallback((nextPin: Pin, name: string, id?: string) => {
-    setPin(nextPin);
-    setPinName(name);
-    setSearchedId(id ?? null);
-    setSelected(null); // 추천받은 가게의 번호는 지도에 그대로 둔다
-    setFocus(null);
-  }, []);
+  const update = useCallback(
+    (id: number, change: (chat: Chat) => Partial<Chat>) =>
+      setBook((book) => ({
+        ...book,
+        chats: book.chats.map((item) =>
+          item.id === id ? { ...item, ...change(item) } : item,
+        ),
+      })),
+    [],
+  );
+
+  const movePin = useCallback(
+    (nextPin: Pin, name: string, placeId?: string) => {
+      setSearchedId(placeId ?? null);
+      // 추천받은 가게의 번호는 지도에 그대로 둔다
+      update(currentId, () => ({
+        pin: nextPin,
+        pinName: name,
+        selected: null,
+        focus: null,
+      }));
+    },
+    [currentId, update],
+  );
 
   /** 가게 정보창을 연다. */
-  const openInfo = useCallback((place: Place) => {
-    followInfo.current = true;
-    setSelected(place);
-    setFocus({ place, withPanel: true });
-  }, []);
+  const openInfo = useCallback(
+    (id: number, place: Place, round: Place[]) => {
+      followInfo.current = true;
+      setOpenedSaved(null);
+      update(id, () => ({
+        places: round,
+        selected: place,
+        focus: { place, withPanel: true },
+      }));
+    },
+    [update],
+  );
+
+  /** 지도의 하트나 저장 목록의 가게를 누르면 추천 가게의 정보창 자리에 그 가게를 보여준다. */
+  function openSaved(place: SavedPlace) {
+    setOpenedSaved(place);
+    update(currentId, () => ({ selected: null }));
+  }
 
   function closeInfo() {
     followInfo.current = false;
-    setSelected(null);
+    update(currentId, () => ({ selected: null }));
   }
 
-  /** 카드를 넘기면 지도가 따라간다. 휴대폰은 정보창이 화면을 다 덮으므로 띄우지 않는다. */
-  const viewPlace = useCallback((place: Place) => {
-    const withPanel = followInfo.current && matchMedia(WIDE_SCREEN).matches;
-    setSelected(withPanel ? place : null);
-    setFocus({ place, withPanel });
-  }, []);
+  /** 카드를 넘기면 지도가 그 가게와 함께 나온 가게들을 보여준다. 휴대폰은 정보창이 화면을 다 덮으므로 띄우지 않는다. */
+  const viewPlace = useCallback(
+    (id: number, place: Place, round: Place[]) => {
+      setOpenedSaved(null);
+      const withPanel = followInfo.current && matchMedia(WIDE_SCREEN).matches;
+      update(id, () => ({
+        places: round,
+        selected: withPanel ? place : null,
+        focus: { place, withPanel },
+      }));
+    },
+    [update],
+  );
 
   // AI가 말을 듣고 핀을 옮긴 경우. 지도에서 고른 것처럼 검색창도 비운다
-  function handleMoved(nextPin: Pin, name: string) {
-    movePin(nextPin, name);
+  function handleMoved(id: number, nextPin: Pin, name: string) {
+    update(id, () => ({
+      pin: nextPin,
+      pinName: name,
+      selected: null,
+      focus: null,
+    }));
+    clearSearch();
+  }
+
+  function clearSearch() {
+    setSearchedId(null);
     setSearchKey((key) => key + 1);
   }
 
-  /** reset이면 지도의 번호를 새로 바꾼다. 아니면 이미 있는 가게 이야기일 때 그대로 둔다. */
-  function showPlaces(nextPlaces: Place[], reset: boolean) {
+  /** 새 답변의 가게를 지도에 표시한다. shown은 round 가운데 이번 답변에 나온 가게다. */
+  function showPlaces(id: number, round: Place[], shown: Place[]) {
     // 휴대폰에서는 카드가 처음 나올 때 지도를 접어 대화를 넓게 보여준다
-    if (places.length === 0 && nextPlaces.length > 0) setMapOpen(false);
-    setPlaces((current) => {
-      const known = nextPlaces.every((next) =>
-        current.some((place) => place.id === next.id),
-      );
-      return !reset && known ? current : nextPlaces;
+    if (places.length === 0 && round.length > 0) setMapOpen(false);
+    update(id, (current) => {
+      // 같은 가게가 다시 나오면 정보창을 그대로 둬서 구글에 다시 요청하지 않는다
+      const isSame = shown.some((place) => place.id === current.selected?.id);
+      return {
+        places: round,
+        selected: isSame ? current.selected : null,
+        focus: null,
+      };
     });
-    // 같은 가게가 다시 나오면 정보창을 그대로 둬서 구글에 다시 요청하지 않는다
-    setSelected((current) =>
-      nextPlaces.some((place) => place.id === current?.id) ? current : null,
-    );
-    setFocus(null);
   }
 
   /** 새로 찾은 것이 아니면 처음 찾았을 때의 이름을 그대로 둔다. */
-  function handleSearched(next: Basis | null) {
-    setBasis((current) =>
-      current && next && sameBasis(current, next) ? current : next,
-    );
+  function handleSearched(id: number, next: Basis | null, food: string | null) {
+    update(id, (current) => ({
+      basis:
+        current.basis && next && sameBasis(current.basis, next)
+          ? { ...current.basis, reach: next.reach }
+          : next,
+      // 탭 이름은 처음 찾은 것으로 정하고 바꾸지 않는다
+      label:
+        current.label ?? (next && [next.name, food].filter(Boolean).join(" · ")),
+    }));
   }
 
-  function restoreBasis() {
+  function restoreBasis(id: number) {
     if (!basis) return;
-    handleMoved(basis.pin, basis.name);
-    setRadius(basis.radius);
+    handleMoved(id, basis.pin, basis.name);
+    update(id, () => ({ radius: basis.radius }));
+  }
+
+  /** 채팅을 바꾼다. 지도는 MapFocus가 그 채팅의 자리로 옮긴다. */
+  function changeChat(change: (book: ChatBook) => ChatBook) {
+    setBook(change);
+    setOpenedSaved(null);
+    clearSearch();
   }
 
   function handleClick(event: MapMouseEvent) {
@@ -122,7 +194,7 @@ export default function Home() {
         >
           <Map
             mapId="DEMO_MAP_ID"
-            defaultCenter={SHINJUKU}
+            defaultCenter={pin}
             defaultZoom={15}
             mapTypeControl={false}
             streetViewControl={false}
@@ -134,25 +206,44 @@ export default function Home() {
               <AdvancedMarker
                 key={place.id}
                 position={place}
-                onClick={() => openInfo(place)}
+                onClick={() => openInfo(currentId, place, places)}
                 title={`${place.name} (${distanceM(pin, place)}m)`}
                 zIndex={
-                  place.id === focus?.place.id ? 100 : places.length - index
+                  place.id === activeId ? 100 : places.length - index
                 }
               >
                 <div
-                  className={`flex items-center justify-center rounded-full border-2 border-white font-bold text-white shadow ${
+                  className={`group relative flex items-center justify-center rounded-full border-2 border-white font-bold text-white shadow ${
                     isStale ? "opacity-50" : ""
                   } ${
-                    place.id === focus?.place.id
+                    place.id === activeId
                       ? "h-11 w-11 bg-shu text-lg"
                       : "h-8 w-8 bg-ink"
                   }`}
                 >
-                  {place.number}
+                  {place.id === openedSaved?.id && <Ripple />}
+                  <span className="relative">{place.number}</span>
+                  {saved.some((item) => item.id === place.id) && (
+                    <Heart className="absolute -right-2.5 -top-2.5 h-5 w-5" />
+                  )}
+                  {/* 가까운 가게끼리 이름이 겹치지 않게, 보고 있거나 마우스를 올린 가게만 이름을 보여준다 */}
+                  <span
+                    className={`absolute left-1/2 top-full mt-0.5 max-w-32 -translate-x-1/2 truncate rounded bg-paper px-1.5 py-0.5 text-xs shadow ${
+                      place.id === activeId
+                        ? "text-shu-dark"
+                        : "hidden text-ink group-hover:block"
+                    }`}
+                  >
+                    {place.name}
+                  </span>
                 </div>
               </AdvancedMarker>
             ))}
+            <SavedMarkers
+              hiddenIds={places.map((place) => place.id)}
+              openedId={openedSaved?.id}
+              onOpen={openSaved}
+            />
             <Circle
               center={pin}
               radius={radius}
@@ -162,8 +253,11 @@ export default function Home() {
               fillColor="#cc3a1d"
               fillOpacity={0.12}
             />
+            {basis && !isStale && basis.reach > radius && (
+              <ReachCircle center={pin} radius={basis.reach} />
+            )}
           </Map>
-          <MapFocus focus={focus} />
+          <MapFocus chatId={currentId} pin={pin} focus={focus} />
           <div className="absolute left-4 top-4 w-80 max-w-[calc(100%-2rem)] text-sm text-ink">
             <div className={`mb-2 ${focus ? "max-md:hidden" : ""}`}>
               <PlaceSearch key={searchKey} onSelect={movePin} />
@@ -180,7 +274,9 @@ export default function Home() {
                 {RADIUS_OPTIONS.map((meters) => (
                   <button
                     key={meters}
-                    onClick={() => setRadius(meters)}
+                    onClick={() =>
+                      update(currentId, () => ({ radius: meters }))
+                    }
                     aria-pressed={radius === meters}
                     className={`px-2.5 py-1.5 ${
                       radius === meters
@@ -202,7 +298,16 @@ export default function Home() {
               onClose={() => setSearchedId(null)}
             />
           )}
-          {selected && (
+          {openedSaved && (
+            <PlacePanel
+              placeId={openedSaved.id}
+              name={openedSaved.memo || "저장한 가게"}
+              side="right"
+              origin={pin}
+              onClose={() => setOpenedSaved(null)}
+            />
+          )}
+          {selected && !openedSaved && (
             <PlacePanel
               placeId={selected.id}
               name={selected.name}
@@ -215,17 +320,24 @@ export default function Home() {
         </div>
         <aside className="min-h-0 flex-1 md:h-full md:w-[45%] md:max-w-[640px] md:flex-none">
           <ChatPanel
-            pin={pin}
-            pinName={pinName}
-            radius={radius}
+            chats={chats}
+            currentId={currentId}
             mapOpen={mapOpen}
             onToggleMap={() => setMapOpen(!mapOpen)}
-            isStale={isStale}
+            onOpenChat={(id) =>
+              changeChat((book) => ({ ...book, currentId: id }))
+            }
+            onAddChat={(firstMessage) =>
+              changeChat((book) => addChat(book, firstMessage))
+            }
+            onCloseChat={(id) => changeChat((book) => closeChat(book, id))}
+            openedSavedId={openedSaved?.id}
+            onOpenSaved={openSaved}
+            onStart={(id) => update(id, () => ({ started: true }))}
             onPlaces={showPlaces}
             onSearched={handleSearched}
             onRestore={restoreBasis}
             onMoved={handleMoved}
-            selectedId={selected?.id}
             onSelectPlace={openInfo}
             onViewPlace={viewPlace}
           />

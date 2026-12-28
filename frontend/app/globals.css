@@ -9,11 +9,13 @@
   --color-line-strong: #bba98f;
   --color-ink: #2e211a; /* 글자 */
   --color-muted: #6b5a4d; /* 덜 중요한 글자 */
+  --color-badge: var(--color-ink); /* 가게 번호. 지도에 없는 번호는 흐리게 바꾼다 */
   --color-shu: #cc3a1d; /* 주홍색 포인트 */
   --color-shu-dark: #a92c13;
   --color-shu-soft: #fbe5dc;
   --color-yuzu: #fdefc8; /* 알림 */
   --color-matcha: #47682f; /* 영업 중, 장점 */
+  --color-matcha-soft: #eaf0df; /* 장점 칸 */
 }
 
 @theme inline {

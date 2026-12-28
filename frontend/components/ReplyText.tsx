@@ -10,7 +10,7 @@ export default function ReplyText({ text }: { text: string }) {
         if (numbered) {
           return (
             <p key={index} className="flex items-start gap-2">
-              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-ink text-xs font-bold text-white">
+              <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-badge text-xs font-bold text-white">
                 {numbered[1]}
               </span>
               <span className="min-w-0">{numbered[2]}</span>

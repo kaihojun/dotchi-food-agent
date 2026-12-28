@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import type { Pin } from "@/components/ChatPanel";
 
 /**
  * 저장한 가게. 구글 약관에 따라 place ID만 남기고,
@@ -21,6 +22,11 @@ const listeners = new Set<() => void>();
 let raw: string | null = null;
 let parsed = EMPTY;
 let blocked = false;
+
+// 지도에 하트를 그릴 위치. 구글 정보라서 저장하지 않고 화면을 연 동안만 기억한다
+type Spots = Record<string, Pin>;
+const NO_SPOTS: Spots = {};
+let spots = NO_SPOTS;
 
 function parse(text: string | null): SavedPlace[] {
   try {
@@ -76,13 +82,28 @@ export function useSaved() {
   return useSyncExternalStore(subscribe, read, () => EMPTY);
 }
 
-export function savePlace(id: string) {
+export function useSpots() {
+  return useSyncExternalStore(subscribe, () => spots, () => NO_SPOTS);
+}
+
+export function rememberSpot(id: string, { lat, lng }: Pin) {
+  spots = { ...spots, [id]: { lat, lng } };
+  listeners.forEach((listener) => listener());
+}
+
+// 실수로 취소했다가 다시 저장하면 메모를 되살린다. 화면을 연 동안만 기억한다
+const removedMemos = new Map<string, string>();
+
+export function savePlace(id: string, pin: Pin) {
   const list = read();
   if (list.length >= MAX_SAVED || list.some((place) => place.id === id)) return;
-  write([{ id, saved_at: new Date().toISOString(), memo: "" }, ...list]);
+  rememberSpot(id, pin);
+  write([{ id, saved_at: new Date().toISOString(), memo: removedMemos.get(id) ?? "" }, ...list]);
 }
 
 export function removePlace(id: string) {
+  const memo = read().find((place) => place.id === id)?.memo;
+  if (memo) removedMemos.set(id, memo);
   write(read().filter((place) => place.id !== id));
 }
 

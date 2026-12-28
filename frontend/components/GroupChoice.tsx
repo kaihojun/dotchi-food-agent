@@ -1,10 +1,10 @@
 "use client";
 
 import { useState } from "react";
-import type { Choice, Choices } from "@/components/ChatPanel";
+import type { Choice, GroupChoices } from "@/components/ChatPanel";
 
 type Props = {
-  choices: Choices;
+  choices: GroupChoices;
   onChoose: (text: string, choice: Choice) => void;
 };
 

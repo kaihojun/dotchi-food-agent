@@ -1,3 +1,5 @@
+import type { OtherGroup } from "@/components/ChatPanel";
+
 /** 돗치의 답을 화면 모양에 맞게 나눈다. 답의 모양은 agent.py의 [답변 모양]과 같게 둔다. */
 
 export type Pick = { number: number; reasons: string[] };
@@ -10,7 +12,26 @@ export type Decision = {
   outro: string; // 맨 끝의 질문
 };
 
-export type QuickReply = { label: string; text: string };
+export type QuickReply = {
+  group?: OtherGroup["group"]; // 아직 안 본 그룹을 보는 버튼
+  label: string;
+  text: string; // 대신 보낼 말
+  newChat?: boolean; // 새 채팅을 열어서 보낸다. text가 비어 있으면 열기만 한다
+};
+
+/** 가게를 정한 뒤에 보여준다. */
+export const OTHER_PLACE: QuickReply = {
+  label: "새 채팅에서 다른 곳 찾기",
+  text: "",
+  newChat: true,
+};
+
+/** 인기와 숨은 중 하나만 봤을 때 다른 쪽을 보여준다. */
+export const otherGroupReply = (other: OtherGroup): QuickReply => ({
+  label: `${other.label} ${other.count}곳도 보기`,
+  text: `${other.label}도 볼래요`,
+  group: other.group,
+});
 
 const lines = (text: string) =>
   text.split("\n").map((line) => line.trim()).filter(Boolean);
@@ -58,7 +79,32 @@ export function quickReplies(text: string): QuickReply[] {
       { label: "다른 곳 보기", text: "다른 곳도 보여주세요" },
     ];
   }
-  // agent.py의 ASK_CAFE처럼 예, 아니요로 답하는 질문
+  // 가게가 없어서 "반경을 600m로 넓힐까요, 아니면 다른 음식을 찾을까요?"라고 묻는 질문
+  const last = all[all.length - 1];
+  if (/반경/.test(last) && /넓/.test(last)) {
+    const next = last.match(/([\d,.]+\s?k?m)\s?(?:로|까지)/)?.[1];
+    return [
+      {
+        label: next ? `${next}로 넓히기` : "반경 넓히기",
+        text: next ? `반경을 ${next}로 넓혀서 찾아 주세요` : "반경을 넓혀서 찾아 주세요",
+      },
+      { label: "다른 음식 찾기", text: "다른 음식을 찾고 싶어요" },
+    ];
+  }
+  // agent.py의 ASK_CAFE
+  if (/카페.*찾아볼까요\?$/.test(last)) {
+    return [
+      { label: "여기서 이어서 찾기", text: "네, 찾아 주세요" },
+      {
+        label: "새 채팅에서 찾기",
+        // 새 채팅의 AI는 앞 대화를 모르므로 무엇을 찾는지까지 쓴다
+        text: "근처 카페나 디저트 가게 찾아 주세요",
+        newChat: true,
+      },
+      { label: "괜찮아요", text: "아니요, 괜찮아요" },
+    ];
+  }
+  // 그 밖에 예, 아니요로 답하는 질문
   if (/찾아볼까요\?$/.test(text.trim())) {
     return [
       { label: "네, 찾아 주세요", text: "네, 찾아 주세요" },

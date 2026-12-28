@@ -1,6 +1,6 @@
 import type { Pin, Place } from "@/components/ChatPanel";
 import { directionsUrl } from "@/lib/directions";
-import { MAX_SAVED, savePlace, useSaved } from "@/lib/saved";
+import { MAX_SAVED, removePlace, savePlace, useSaved } from "@/lib/saved";
 
 type Props = {
   place: Place;
@@ -10,29 +10,49 @@ type Props = {
   highlight?: { title: string; lines: string[] }; // 추천하거나 고른 가게에만 붙는 띠
 };
 
-/** 장점과 단점처럼 앞에 기호가 붙는 목록. 기호의 뜻은 화면 낭독기에도 알려준다. */
-function Marked({
+/** 장점이나 단점을 제목과 색이 있는 칸에 모은다. 없으면 칸도 만들지 않는다. */
+function Points({
+  title,
   items,
   mark,
-  label,
+  box,
   color,
 }: {
+  title: string;
   items: string[];
   mark: string;
-  label: string;
+  box: string;
   color: string;
 }) {
-  return items.map((item, index) => (
-    <li key={index} className="flex gap-2">
-      <span aria-hidden className={`w-3 shrink-0 text-center font-bold ${color}`}>
-        {mark}
-      </span>
-      <span className="min-w-0">
-        <span className="sr-only">{label}: </span>
-        {item}
-      </span>
+  if (items.length === 0) return null;
+  return (
+    <section aria-label={title} className={`rounded-lg px-3 py-2.5 ${box}`}>
+      <h3 className={`mb-1 text-xs font-bold ${color}`}>
+        <span aria-hidden>{mark} </span>
+        {title}
+      </h3>
+      <ul className="flex flex-col gap-1 leading-5">
+        {items.map((item, index) => (
+          <li key={index}>{item}</li>
+        ))}
+      </ul>
+    </section>
+  );
+}
+
+/** "塩そば (소금 소바)"에서 읽을 수 있는 한국어를 앞에 크게, 주문할 때 볼 일본어를 뒤에 둔다. */
+function Menu({ name }: { name: string }) {
+  const [, japanese, korean] = name.match(/^(.+) \(([^()]*[가-힣][^()]*)\)$/) ?? [];
+  return (
+    <li className="flex flex-wrap items-baseline gap-x-2">
+      <span className="font-bold">{korean ?? name}</span>
+      {japanese && (
+        <span lang="ja" className="text-xs text-muted">
+          {japanese}
+        </span>
+      )}
     </li>
-  ));
+  );
 }
 
 export default function PlaceCard({
@@ -47,16 +67,14 @@ export default function PlaceCard({
   const isFull = saved.length >= MAX_SAVED;
   const buttonStyle =
     "flex-1 whitespace-nowrap rounded-lg bg-sand px-1 py-2 text-center hover:bg-line";
-  const linkStyle = "text-muted underline underline-offset-2 hover:text-ink";
 
-  // 접힌 채로도 무엇이 들어 있는지 알 수 있게 쓴다
-  const moreLabel = [
-    place.menus.length > 0 && `대표 메뉴 ${place.menus.length}개`,
-    place.site?.label,
-    "리뷰",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  // 받은 링크만 보여준다. 없는 웹사이트도 정보창에는 있을 수 있어 "없음"이라고 쓰지 않는다
+  const links = [
+    ...(place.site ? [place.site] : []),
+    { label: "리뷰", url: place.reviews_url },
+    // 구글 정보를 보여주는 카드에는 출처 링크가 늘 있어야 한다
+    { label: "Google Maps", url: place.url },
+  ];
 
   const summary = [
     place.reviews !== null && `리뷰 ${place.reviews.toLocaleString("ko-KR")}`,
@@ -91,7 +109,7 @@ export default function PlaceCard({
         {/* 지도의 번호 표시와 같은 모양 */}
         <span
           className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full text-xs font-bold text-white ${
-            selected ? "bg-shu" : "bg-ink"
+            selected ? "bg-shu" : "bg-badge"
           }`}
         >
           {place.number}
@@ -149,11 +167,35 @@ export default function PlaceCard({
         </ul>
       )}
 
+      {place.menus.length > 0 && (
+        <section aria-label="대표 메뉴" className="border-t border-line pt-3">
+          <h3 className="mb-1.5 text-xs font-bold text-muted">대표 메뉴</h3>
+          <ul className="flex flex-col gap-1">
+            {place.menus.map((menu) => (
+              <Menu key={menu} name={menu} />
+            ))}
+          </ul>
+        </section>
+      )}
+
       {place.pros.length + place.cons.length > 0 && (
-        <ul className="flex flex-col gap-1">
-          <Marked items={place.pros} mark="+" label="장점" color="text-matcha" />
-          <Marked items={place.cons} mark="−" label="단점" color="text-shu-dark" />
-        </ul>
+        // 카드가 좁거나 한쪽만 있으면 한 줄을 다 쓴다
+        <div className="grid grid-cols-[repeat(auto-fit,minmax(10rem,1fr))] gap-2">
+          <Points
+            title="장점"
+            items={place.pros}
+            mark="+"
+            box="bg-matcha-soft"
+            color="text-matcha"
+          />
+          <Points
+            title="단점"
+            items={place.cons}
+            mark="−"
+            box="bg-shu-soft"
+            color="text-shu-dark"
+          />
+        </div>
       )}
 
       {/* 옆 카드와 높이가 달라도 버튼은 같은 줄에 온다 */}
@@ -161,13 +203,24 @@ export default function PlaceCard({
         <button onClick={() => onSelect(place)} className={buttonStyle}>
           정보 보기
         </button>
-        {/* 메모까지 지워지지 않게, 삭제는 저장 목록에서만 한다 */}
         <button
-          onClick={() => savePlace(place.id)}
-          disabled={isSaved || isFull}
+          onClick={() =>
+            isSaved ? removePlace(place.id) : savePlace(place.id, place)
+          }
+          disabled={!isSaved && isFull}
           className={`${buttonStyle} disabled:text-muted disabled:hover:bg-sand`}
         >
-          {isSaved ? "저장됨" : isFull ? `${MAX_SAVED}곳까지 저장` : "저장"}
+          {isSaved || !isFull ? (
+            <>
+              {/* 지도의 하트와 같은 표시. 저장하면 채워진다 */}
+              <span aria-hidden className="mr-1 text-base leading-none text-shu">
+                {isSaved ? "♥" : "♡"}
+              </span>
+              {isSaved ? "저장됨" : "저장"}
+            </>
+          ) : (
+            `${MAX_SAVED}곳까지 저장`
+          )}
         </button>
         <a
           href={directionsUrl(place.id, place.name, origin)}
@@ -184,38 +237,20 @@ export default function PlaceCard({
         </a>
       </div>
 
-      <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-2 text-xs">
-        <details open={Boolean(highlight)} className="min-w-0 flex-1">
-          <summary className="cursor-pointer text-muted hover:text-ink">
-            {moreLabel}
-          </summary>
-          <div className="mt-2 flex flex-col gap-2">
-            {place.menus.length > 0 && (
-              <ul aria-label="대표 메뉴" className="flex flex-col gap-0.5 text-sm">
-                {place.menus.map((menu) => (
-                  <li key={menu}>{menu}</li>
-                ))}
-              </ul>
-            )}
-            <p className="flex flex-wrap gap-x-4 gap-y-1">
-              {place.site ? (
-                <a href={place.site.url} target="_blank" rel="noreferrer" className={linkStyle}>
-                  {place.site.label} ↗
-                </a>
-              ) : (
-                <span className="text-muted">웹사이트 정보 없음</span>
-              )}
-              <a href={place.reviews_url} target="_blank" rel="noreferrer" className={linkStyle}>
-                리뷰 ↗
-              </a>
-            </p>
-          </div>
-        </details>
-        {/* 구글 정보를 보여주는 카드에는 출처 링크가 늘 보여야 하므로 접지 않는다 */}
-        <a href={place.url} target="_blank" rel="noreferrer" className={linkStyle}>
-          Google Maps ↗
-        </a>
-      </div>
+      <ul aria-label="링크" className="flex flex-wrap gap-x-5 gap-y-1">
+        {links.map((link) => (
+          <li key={link.label}>
+            <a
+              href={link.url}
+              target="_blank"
+              rel="noreferrer"
+              className="inline-block whitespace-nowrap py-1 font-bold text-shu-dark underline underline-offset-4 hover:text-ink"
+            >
+              {link.label} ↗
+            </a>
+          </li>
+        ))}
+      </ul>
     </article>
   );
 }

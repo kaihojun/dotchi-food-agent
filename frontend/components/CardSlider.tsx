@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import type { Pin, Place } from "@/components/ChatPanel";
 import PlaceCard from "@/components/PlaceCard";
 
@@ -11,7 +11,7 @@ type Props = {
   origin?: Pin;
   selectedId?: string;
   onSelect: (place: Place) => void;
-  onView?: (place: Place) => void; // 넘기기를 멈추고 보고 있는 가게
+  onView: (place: Place) => void; // 넘기기를 멈추고 보고 있는 가게
 };
 
 /** 비교할 카드를 한 장씩 옆으로 넘겨 본다. */
@@ -27,11 +27,11 @@ export default function CardSlider({
   const count = places.length;
 
   // 카드가 멈춘 뒤에 알린다. 빠르게 지나친 가게의 정보까지 구글에 요청하지 않기 위해서다
+  const reportView = useEffectEvent(() => onView(places[index]));
   useEffect(() => {
-    if (!onView) return;
-    const timer = setTimeout(() => onView(places[index]), SETTLE_MS);
+    const timer = setTimeout(() => reportView(), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [index, places, onView]);
+  }, [index, places]);
 
   // 지도의 번호를 눌러 가게를 고르면 그 카드로 넘긴다
   useEffect(() => {
