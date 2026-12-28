@@ -42,6 +42,11 @@ class NumberTest(unittest.TestCase):
         self.send("2번 괜찮은 것 같아")
         self.assertIn("1번 = 가짜 새내기 멘 [3], 2번 = 가짜 골목 소바 [2]", self.heard())
 
+    def test_이름_앞뒤에_번호를_두_번_적지_않는다(self):
+        self.use(AIMessage("네. [2]번 가짜 골목 소바 [2]은 돼요."), AIMessage("[2]번은 [3]보다 가까워요."))
+        self.assertIn("네. 가짜 골목 소바 (2)은 돼요.", self.send("2번 예약 돼?")["reply"])
+        self.assertIn("(2)번은 (1)보다 가까워요.", self.send("거리는?")["reply"])
+
     def test_말한_번호_옆에_가게_이름을_적는다(self):
         names = ["가 [5]", "나 [2]"]
         cases = [

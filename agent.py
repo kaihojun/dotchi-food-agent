@@ -1032,6 +1032,7 @@ tools = [move_pin, search_restaurants, ask_group, ask_narrow, write_cards, ask_u
 llm = ChatAnthropic(
     model="claude-haiku-5-5",
     max_tokens=5000,  # 카드 4장과 생각이 함께 들어간다. 모자라면 카드가 잘릴 수 있다
+    output_config={"effort": "low"},  # 화면에 안 보이는 생각을 줄여 빨리 답하게 한다
     timeout=60,
     max_retries=2,
 )
@@ -1427,6 +1428,8 @@ def chat(
         picked = re.search(r"^추천:.*\[(\d+)\]", reply, re.MULTILINE)
         if picked and (no := int(picked[1])) in order:
             reply = add_crowd(reply, by_no[no], places[order.index(no)])
+    # "[4]번 가게 [4]"처럼 이름 앞뒤에 번호를 두 번 쓰면 뒤의 것만 남긴다
+    reply = re.sub(r"\[(\d+)\]번\s*(?=[^\n\[]*\[\1\])", "", reply)
     # 줄 맨 앞의 번호 앞에는 빈칸을 두지 않는다
     text = re.sub(r"[ \t]*\[(\d+)\]", to_label, reply)
     # AI가 스스로 반경을 넓혔으면, 검색한 뒤 첫 답에서 한 번 알린다
