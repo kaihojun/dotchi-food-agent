@@ -60,7 +60,7 @@ function toRows(saved: SavedPlace[], trips: Trip[], today: string): Row[] {
         alone: index % 2 === 0 && index === places.length - 1,
       }));
 
-  /** 여행의 하루하루. 이어지는 빈 날은 "2~7일차" 한 줄로 묶고, 오늘은 찾기 쉽게 따로 둔다. */
+  /** 여행의 하루하루. 이어지는 빈 날은 "2~7일차" 한 줄로 묶는다. */
   function tripDays(trip: Trip): Row[] {
     const rows: Row[] = [];
     const days = daysBetween(trip.start, trip.end);
@@ -69,14 +69,8 @@ function toRows(saved: SavedPlace[], trips: Trip[], today: string): Row[] {
       const day = days[index];
       const empty = isEmpty(day);
       let last = index;
-      if (empty && day !== today) {
-        while (
-          last + 1 < days.length &&
-          days[last + 1] !== today &&
-          isEmpty(days[last + 1])
-        ) {
-          last++;
-        }
+      if (empty) {
+        while (last + 1 < days.length && isEmpty(days[last + 1])) last++;
       }
       // 끝난 여행은 간 날만 보여준다
       if (!empty || trip.end >= today) {
