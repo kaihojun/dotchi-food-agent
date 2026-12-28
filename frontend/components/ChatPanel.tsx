@@ -1,15 +1,21 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useMap } from "@vis.gl/react-google-maps";
 import GroupChoice from "@/components/GroupChoice";
 import PlaceCard from "@/components/PlaceCard";
+import ReplyText from "@/components/ReplyText";
+import SavedList from "@/components/SavedList";
+import { useSaved } from "@/lib/saved";
 
 const API_URL = "http://127.0.0.1:8000";
+const MAX_MESSAGE = 500; // main.py의 제한과 같게 둔다
 
 export type Pin = { lat: number; lng: number };
 
 export type Place = Pin & {
   id: string;
+  number: number; // 화면 번호. 답변이 바뀌어도 같은 가게는 같은 번호를 쓴다
   name: string;
   rating: number | null;
   reviews: number | null;
@@ -22,6 +28,8 @@ export type Place = Pin & {
   hours: string;
   status: string | null; // 영업 중, 영업 종료 등. 모르거나 오늘이 아니면 null
   special_days: string[]; // 7일 안에 평소와 다르게 영업하는 날
+  site: { url: string; label: string } | null; // 홈페이지, 타베로그 등
+  menus: string[]; // 가게 설명에 적힌 메뉴만
   // 아래 세 개는 AI가 쓴 글
   features: string[];
   pros: string[];
@@ -50,25 +58,37 @@ type Message = {
   choices?: Choices | null; // 첫 질문의 버튼
 };
 
+const WELCOME: Message = {
+  role: "dotchi",
+  text: "무엇을 먹고 싶으세요?\n- 지도의 핀 주변에서 찾아요\n- \"시부야에서 라멘\"처럼 지역을 말해도 돼요",
+};
+
 type Props = {
   pin: Pin;
   radius: number;
-  onPlaces: (places: Place[]) => void;
+  selectedId?: string;
+  onPlaces: (places: Place[], reset: boolean) => void;
+  onMoved: (pin: Pin, name: string) => void;
   onSelectPlace: (place: Place) => void;
 };
 
 export default function ChatPanel({
   pin,
   radius,
+  selectedId,
   onPlaces,
+  onMoved,
   onSelectPlace,
 }: Props) {
   const threadId = useRef("");
-  const [messages, setMessages] = useState<Message[]>([
-    { role: "dotchi", text: "지도에 핀을 찍고, 무엇을 먹고 싶은지 알려주세요!" },
-  ]);
+  const map = useMap();
+  const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const savedCount = useSaved().length;
+  const [showSaved, setShowSaved] = useState(false);
+  // 한 번 연 목록은 숨기기만 한다. 열 때마다 구글에 다시 요청하지 않기 위해서다
+  const [openedSaved, setOpenedSaved] = useState(false);
   const lastRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -83,6 +103,13 @@ export default function ChatPanel({
 
   function addMessage(message: Message) {
     setMessages((previous) => [...previous, message]);
+  }
+
+  // 대화 번호를 비우면 서버도 새 대화로 시작한다. 핀과 저장한 가게는 그대로 둔다
+  function startOver() {
+    threadId.current = "";
+    setMessages([WELCOME]);
+    onPlaces([], true);
   }
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
@@ -116,16 +143,28 @@ export default function ChatPanel({
       });
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
-      const data: { reply: string; places: Place[]; choices: Choices | null } =
-        await response.json();
+      const data: {
+        reply: string;
+        places: Place[];
+        choices: Choices | null;
+        moved: (Pin & { name: string }) | null;
+      } = await response.json();
+      const origin = data.moved
+        ? { lat: data.moved.lat, lng: data.moved.lng }
+        : pin;
       addMessage({
         role: "dotchi",
         text: data.reply,
         places: data.places,
-        origin: pin,
+        origin,
         choices: data.choices,
       });
-      onPlaces(data.places);
+      if (data.moved) {
+        onMoved(origin, data.moved.name);
+        map?.panTo(origin);
+      }
+      // 다른 곳으로 옮겼거나 새로 찾아 첫 질문을 할 때는 옛 번호를 지운다
+      onPlaces(data.places, Boolean(data.moved || data.choices));
     } catch {
       addMessage({
         role: "dotchi",
@@ -139,33 +178,61 @@ export default function ChatPanel({
 
   return (
     <section className="flex h-full flex-col bg-white text-black">
-      <h1 className="border-b p-4 text-xl font-bold">Dotchi</h1>
+      <header className="flex items-center justify-between border-b p-4">
+        <h1 className="mr-auto text-xl font-bold">Dotchi</h1>
+        {!showSaved && messages.length > 1 && (
+          <button
+            onClick={startOver}
+            disabled={loading}
+            className="mr-2 rounded bg-gray-100 px-3 py-1 text-sm hover:bg-gray-200 disabled:opacity-50"
+          >
+            새로 찾기
+          </button>
+        )}
+        <button
+          onClick={() => {
+            setShowSaved(!showSaved);
+            setOpenedSaved(true);
+          }}
+          className="rounded bg-gray-100 px-3 py-1 text-sm hover:bg-gray-200"
+        >
+          {showSaved ? "대화로 돌아가기" : `저장한 가게 ${savedCount}`}
+        </button>
+      </header>
 
-      <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
+      {openedSaved && (
+        <div
+          className={`min-h-0 flex-1 overflow-y-auto p-4 ${showSaved ? "" : "hidden"}`}
+        >
+          <SavedList />
+        </div>
+      )}
+
+      <div
+        className={`flex flex-1 flex-col gap-3 overflow-y-auto p-4 ${showSaved ? "hidden" : ""}`}
+      >
         {messages.map((message, index) => (
           <div
             key={index}
             ref={index === messages.length - 1 ? lastRef : undefined}
             className="flex scroll-mt-4 flex-col gap-2"
           >
-            {message.places?.map((place, placeIndex) => (
+            {message.places?.map((place) => (
               <PlaceCard
                 key={place.id}
                 place={place}
-                number={placeIndex + 1}
                 origin={message.origin}
+                selected={place.id === selectedId}
                 onSelect={onSelectPlace}
               />
             ))}
-            <p
-              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
-                message.role === "user"
-                  ? "self-end bg-rose-600 text-white"
-                  : "self-start bg-gray-100"
-              }`}
-            >
-              {message.text}
-            </p>
+            {message.role === "user" ? (
+              <p className="max-w-[85%] self-end whitespace-pre-wrap rounded-2xl bg-rose-600 px-4 py-2 text-white">
+                {message.text}
+              </p>
+            ) : (
+              <ReplyText text={message.text} />
+            )}
             {/* 지난 질문의 버튼은 숨긴다 */}
             {message.choices && index === messages.length - 1 && (
               <GroupChoice choices={message.choices} onChoose={send} />
@@ -178,10 +245,14 @@ export default function ChatPanel({
         <div ref={endRef} />
       </div>
 
-      <form onSubmit={handleSubmit} className="flex gap-2 border-t p-4">
+      <form
+        onSubmit={handleSubmit}
+        className={`flex gap-2 border-t p-4 ${showSaved ? "hidden" : ""}`}
+      >
         <input
           value={input}
           onChange={(event) => setInput(event.target.value)}
+          maxLength={MAX_MESSAGE}
           placeholder="예: 아부라소바 먹고 싶어"
           aria-label="메시지"
           className="min-w-0 flex-1 rounded border px-3 py-2"

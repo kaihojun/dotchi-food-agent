@@ -52,14 +52,16 @@ class DemoLLM:
     """화면 확인용 가짜 AI. 검색 → 그룹 질문 → 카드 → 취향 질문 → 추천 순서로 움직인다."""
 
     QUESTIONS = {
-        1: "가짜 아부라소바 본점 [1]은 토핑이 다양해요.",
-        2: "가짜 골목 소바 [2]는 바로 들어갈 수 있어요.",
-        3: "가짜 새내기 멘 [3]은 맵기를 고를 수 있어요.",
+        1: ("가짜 아부라소바 본점", "토핑을 골라 먹는 재미"),
+        2: ("가짜 골목 소바", "기다리지 않는 작은 가게"),
+        3: ("가짜 새내기 멘", "맵기를 고르는 매운맛"),
     }
 
     def invoke(self, messages):
         last = messages[-1]
-        if isinstance(last, HumanMessage):
+        if isinstance(last, HumanMessage) and "시부야" in last.text:
+            return call("move_pin", place="渋谷駅", label="시부야역")
+        if isinstance(last, HumanMessage) or last.text.startswith("핀을 옮겼다"):
             return call("search_restaurants", food="油そば", radius_m=500)
         if "새 후보" in last.text:
             return call("ask_group")
@@ -73,6 +75,10 @@ class DemoLLM:
         if last.text.startswith("사용자가"):
             return call("write_cards", cards=[c for c in CARDS if c["no"] in numbers])
         if "카드 저장" in last.text and len(numbers) > 1:
-            lines = [self.QUESTIONS[no] for no in numbers]
-            return call("ask_user", question="\n".join(lines + ["어느 쪽이 좋으세요?"]))
-        return AIMessage("\n".join(["추천해요.", *(self.QUESTIONS[no] for no in numbers[:2])]))
+            points = [{"no": no, "point": self.QUESTIONS[no][1]} for no in numbers]
+            return call("ask_user", question="어느 쪽이 더 끌리세요?", points=points)
+        lines = []
+        for title, no in zip(["추천", "다른 후보"], numbers):
+            name, point = self.QUESTIONS[no]
+            lines += [f"{title}: {name} [{no}]", f"- {point}"]
+        return AIMessage("\n".join(lines))

@@ -1,8 +1,7 @@
 "use client";
 
-import { useEffect, useRef } from "react";
-import { useMapsLibrary } from "@vis.gl/react-google-maps";
 import type { Pin } from "@/components/ChatPanel";
+import GooglePlace from "@/components/GooglePlace";
 import { directionsUrl } from "@/lib/directions";
 
 type Props = {
@@ -22,28 +21,6 @@ export default function PlacePanel({
   distance,
   onClose,
 }: Props) {
-  const boxRef = useRef<HTMLDivElement>(null);
-  const placesLibrary = useMapsLibrary("places");
-
-  useEffect(() => {
-    const box = boxRef.current;
-    if (!box || !placesLibrary) return;
-
-    // 구글이 만든 가게 정보창
-    const details = new placesLibrary.PlaceDetailsElement();
-    const request = new placesLibrary.PlaceDetailsPlaceRequestElement({
-      place: placeId,
-    });
-    const content = new placesLibrary.PlaceAllContentElement();
-
-    details.style.width = "100%";
-    details.style.colorScheme = "light";
-    details.append(request, content);
-    box.append(details);
-
-    return () => details.remove();
-  }, [placesLibrary, placeId]);
-
   // 검색한 장소는 왼쪽(검색창 아래), 추천 가게는 오른쪽에 띄운다
   const position =
     side === "left" ? "left-4 top-32 bottom-28 w-80" : "inset-y-4 right-4 w-[360px]";
@@ -73,7 +50,9 @@ export default function PlacePanel({
           ✕
         </button>
       </div>
-      <div ref={boxRef} className="min-h-0 flex-1 overflow-y-auto" />
+      <div className="min-h-0 flex-1 overflow-y-auto">
+        <GooglePlace key={placeId} placeId={placeId} />
+      </div>
     </section>
   );
 }

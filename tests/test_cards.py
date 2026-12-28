@@ -7,7 +7,7 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 
 import agent
-from places import find_chain, find_price
+from places import find_chain, find_price, find_site
 from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
 PIN = {"lat": 35.6896, "lng": 139.7006}
@@ -46,6 +46,52 @@ class ChainTest(unittest.TestCase):
         for text, expected in cases:
             with self.subTest(text):
                 self.assertEqual(find_chain(text), expected)
+
+
+class SiteTest(unittest.TestCase):
+    def test_주소의_종류를_알려준다(self):
+        cases = [
+            ("https://www.aburatou.com/", "홈페이지"),
+            ("https://tabelog.com/tokyo/A1304/A130401/13253593/", "타베로그"),
+            ("https://www.hotpepper.jp/strJ003828052/", "핫페퍼"),
+            ("https://thecave.owst.jp/", "핫페퍼"),
+            ("https://www.instagram.com/ramen/", "인스타그램"),
+            ("https://reservation-customer.self.dinii.jp/shops/46f2", "예약 페이지"),
+            ("https://kichiri.co.jp/japanstyle/", "홈페이지"),
+        ]
+        for url, label in cases:
+            with self.subTest(url):
+                self.assertEqual(find_site(f"주소 · {url} · Mon-Sun"), {"url": url, "label": label})
+
+    def test_홈페이지_타베로그_핫페퍼_순서로_고른다(self):
+        sites = ["https://instagram.com/a", "https://hotpepper.jp/a", "https://tabelog.com/a", "https://a.com/"]
+        for count, label in [(4, "홈페이지"), (3, "타베로그"), (2, "핫페퍼"), (1, "인스타그램")]:
+            with self.subTest(label):
+                self.assertEqual(find_site(" · ".join(sites[:count]))["label"], label)
+        self.assertIsNone(find_site("주소 없음"))
+
+
+class MenuTest(unittest.TestCase):
+    def test_설명에_적힌_메뉴만_남긴다(self):
+        text = "대표 메뉴로는 特製 油そば, TKG, 차슈동이 있습니다."
+        menus = [
+            {"name": "特製油そば", "korean": "특제 아부라소바"},
+            {"name": "味噌ラーメン", "korean": "미소라멘"},  # 지어낸 메뉴
+            {"name": "차슈동", "korean": ""},
+            {"name": "TKG", "korean": "날달걀밥"},
+            {"name": "", "korean": "빈 이름"},
+        ]
+        self.assertEqual(agent.pick_menus(menus, text), ["特製油そば (특제 아부라소바)", "차슈동", "TKG (날달걀밥)"])
+
+
+class MenuTextTest(unittest.TestCase):
+    def test_글자_모양만_다르면_같은_메뉴로_본다(self):
+        menus = [{"name": "ＴＫＧ", "korean": "날달걀밥"}, {"name": "キスの天ふ\u309aら", "korean": ""}]
+        self.assertEqual(len(agent.pick_menus(menus, "TKG, キスの天ぷら")), 2)
+
+    def test_번역에_일본어가_섞이면_원래_이름만_보여준다(self):
+        menus = [{"name": "大穴子の天麩羅", "korean": "통통한 大穴子 튀김"}]
+        self.assertEqual(agent.pick_menus(menus, "大穴子の天麩羅"), ["大穴子の天麩羅"])
 
 
 class KindTest(unittest.TestCase):

@@ -15,7 +15,7 @@ def place(name, meters, reviews, rating=4.5, chain=None):
     """핀에서 북쪽으로 meters만큼 떨어진 가짜 가게."""
     return {
         "id": name, "name": name, "rating": rating, "reviews": reviews,
-        "price": None, "hours": None, "description": name, "chain": chain,
+        "price": None, "hours": None, "description": name, "chain": chain, "site": None,
         "lat": PIN["lat"] + meters / 111195, "lng": PIN["lng"],
         "url": "", "reviews_url": "",
     }
@@ -30,7 +30,7 @@ class SearchTest(unittest.TestCase):
         """places는 {음식: 가게 목록}. 구글처럼 반경에 상관없이 돌려준다."""
         self.google_calls = []
 
-        def fake_find(food, pin, radius_m):
+        def fake_find(food, pin, radius_m, cafe):
             self.google_calls.append((food, radius_m))
             return places[food]
 

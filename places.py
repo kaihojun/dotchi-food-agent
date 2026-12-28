@@ -21,13 +21,15 @@ PRICES = [
 ]
 
 
-def find_places(food: str, pin: dict, radius_m: int) -> list[dict]:
+def find_places(food: str, pin: dict, radius_m: int, cafe: bool = False) -> list[dict]:
     """핀 주변의 실제 가게를 구글에서 찾는다."""
+    # 카페나 디저트에 "레스토랑"을 붙이면 식당이 섞이므로 음식 이름만 쓴다
+    query = food if cafe else f"{food} レストラン"
     response = httpx.post(
         URL,
         headers={"X-Goog-Api-Key": os.environ["GOOGLE_MAPS_API_KEY"]},
         json={
-            "textQuery": f"{food} レストラン",
+            "textQuery": query,
             "languageCode": "ko",
             "regionCode": "JP",
             "pageSize": 10,
@@ -46,31 +48,73 @@ def find_places(food: str, pin: dict, radius_m: int) -> list[dict]:
     return parse_places(response.json())
 
 
-HOMEPAGE = re.compile(r"https?://([^/\s?#·)]+)")
+def find_location(name: str) -> dict | None:
+    """역이나 동네 이름으로 위치를 찾는다. 일본에서 못 찾으면 None."""
+    response = httpx.post(
+        URL,
+        headers={"X-Goog-Api-Key": os.environ["GOOGLE_MAPS_API_KEY"]},
+        json={"textQuery": name, "languageCode": "ko", "regionCode": "JP", "pageSize": 1},
+        timeout=30,
+    )
+    if response.is_error:
+        raise RuntimeError(f"구글 위치 찾기 실패 {response.status_code}: {response.text}")
+    places = parse_places(response.json())
+    if not places or not (20 <= places[0]["lat"] <= 46 and 122 <= places[0]["lng"] <= 154):
+        return None
+    return {key: places[0][key] for key in ("name", "lat", "lng")}
+
+
+WEB_URL = re.compile(r"https?://([^/\s?#·)]+)[^\s·)]*")
+# 가게 홈페이지가 아닌 곳. 화면에 어디로 가는 링크인지 보여준다
+SITE_LABELS = {
+    "tabelog.com": "타베로그",
+    "hotpepper.jp": "핫페퍼", "owst.jp": "핫페퍼",
+    "tablecheck.com": "예약 페이지", "dinii.jp": "예약 페이지",
+    "gnavi.co.jp": "맛집 사이트", "gorp.jp": "맛집 사이트", "retty.me": "맛집 사이트",
+    "favy.jp": "맛집 사이트", "japan-food.guide": "맛집 사이트",
+    "instagram.com": "인스타그램", "facebook.com": "페이스북",
+    "x.com": "X", "twitter.com": "X", "line.me": "라인", "lin.ee": "라인",
+    "linktr.ee": "링크 모음", "lit.link": "링크 모음",
+    "google.com": "구글", "goo.gl": "구글",
+}
+# 앞에 있을수록 먼저 보여준다. 여기 없는 종류는 그다음이다
+SITE_ORDER = ["홈페이지", "타베로그", "핫페퍼"]
 # 여러 가게가 함께 쓰는 주소. 같아도 같은 체인이 아니다
 SHARED_SITES = {
-    # 예약, 맛집 소개
-    "tabelog.com", "hotpepper.jp", "owst.jp", "gnavi.co.jp", "gorp.jp", "retty.me",
-    "dinii.jp", "tablecheck.com", "favy.jp", "japan-food.guide",
-    # SNS, 링크 모음, 홈페이지 제작
-    "instagram.com", "facebook.com", "x.com", "twitter.com", "line.me", "lin.ee",
-    "linktr.ee", "lit.link", "ameblo.jp", "google.com", "goo.gl", "wixsite.com",
-    "jimdofree.com", "studio.site",
+    *SITE_LABELS,
+    # 블로그, 홈페이지 제작
+    "ameblo.jp", "wixsite.com", "jimdofree.com", "studio.site",
     # 여러 브랜드를 운영하는 회사
     "gardengroup.co.jp", "odakyu-restaurant.jp", "jrfs.co.jp", "testajapan.com",
     "kichiri.co.jp",
 }
 
 
+def site_name(host: str) -> str:
+    """shop.example.com → example.com, www.example.co.jp → example.co.jp"""
+    parts = host.lower().split(":")[0].split(".")
+    is_jp = len(parts) > 2 and parts[-1] == "jp" and parts[-2] in {"co", "ne", "or", "gr"}
+    return ".".join(parts[-3 if is_jp else -2:])
+
+
+def find_site(description: str) -> dict | None:
+    """가게가 구글에 올린 주소와 그 종류를 찾는다. 여러 개면 SITE_ORDER가 앞선 것을 쓴다."""
+    sites = [
+        {"url": match[0], "label": SITE_LABELS.get(site_name(match[1]), "홈페이지")}
+        for match in WEB_URL.finditer(description)
+    ]
+
+    def order(site: dict) -> int:
+        label = site["label"]
+        return SITE_ORDER.index(label) if label in SITE_ORDER else len(SITE_ORDER)
+
+    return min(sites, key=order, default=None)
+
+
 def find_chain(description: str) -> str | None:
     """홈페이지 주소로 체인을 구분한다. 지점 이름이 영문과 일본어로 달라도 주소는 같다."""
-    match = HOMEPAGE.search(description)
-    if not match:
-        return None
-    parts = match[1].lower().split(":")[0].split(".")
-    # shop.example.com → example.com, www.example.co.jp → example.co.jp
-    is_jp = len(parts) > 2 and parts[-1] == "jp" and parts[-2] in {"co", "ne", "or", "gr"}
-    site = ".".join(parts[-3 if is_jp else -2:])
+    match = WEB_URL.search(description)
+    site = site_name(match[1]) if match else None
     return None if site in SHARED_SITES else site
 
 
@@ -103,6 +147,7 @@ def parse_places(data: dict) -> list[dict]:
             "price": find_price(description),
             "hours": parse_hours(description),
             "chain": find_chain(description),
+            "site": find_site(description),
             "description": re.sub(r"\s*\[\d+\]", "", description),
             "lat": place["location"]["latitude"],
             "lng": place["location"]["longitude"],

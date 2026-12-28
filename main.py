@@ -1,12 +1,12 @@
 import logging
 import os
-from typing import Literal
+from typing import Annotated, Literal
 
 import httpx
 from dotenv import load_dotenv
 from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 from agent import chat
 
@@ -36,8 +36,11 @@ class Choice(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    thread_id: str
-    message: str
+    thread_id: str = Field(min_length=1, max_length=100)
+    # 긴 글로 AI 요금이 커지는 것을 막는다
+    message: Annotated[
+        str, StringConstraints(strip_whitespace=True, min_length=1, max_length=500)
+    ]
     pin: Pin
     radius: int = Field(gt=0, le=2000)
     choice: Choice | None = None
