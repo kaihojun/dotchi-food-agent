@@ -10,7 +10,7 @@ import { isInTrip, useTrips } from "@/lib/trips";
 import { dayLabel, daysBetween, MAX_TRIP_DAYS, todayInJapan } from "@/lib/visit";
 
 type Props = {
-  place: Place;
+  place: Pick<Place, "name" | "closed">;
   saved: SavedPlace;
   open: boolean;
   onOpen: (open: boolean) => void;

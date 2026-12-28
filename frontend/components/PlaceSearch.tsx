@@ -22,7 +22,7 @@ export default function PlaceSearch({ onSelect }: Props) {
       includedRegionCodes: ["jp"],
       requestedLanguage: "ko",
     });
-    search.placeholder = "역이나 지역 이름으로 위치 옮기기";
+    search.placeholder = "역이나 장소 이름 검색";
     search.style.width = "100%";
     search.style.colorScheme = "light";
 

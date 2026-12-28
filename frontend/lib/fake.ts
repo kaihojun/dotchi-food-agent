@@ -70,8 +70,19 @@ const PLACES: Record<string, FakePlace> = {
   "fake-sushi-7": sushi(7, "나나", 4.7, 80),
 };
 
+const MAP_PLACE: FakePlace = {
+  name: "지도에서 누른 장소 (가짜 내용)",
+  rating: 4.4,
+  reviews: 320,
+  kind: "장소",
+  lat: 35.6896,
+  lng: 139.7006,
+};
+
 /** 가짜 가게면 그 내용을, 진짜 구글 가게면 null을 준다. 배포한 화면에서는 늘 null이다. */
 export function fakePlace(id: string): FakePlace | null {
   if (process.env.NODE_ENV === "production") return null;
-  return PLACES[id] ?? null;
+  if (PLACES[id]) return PLACES[id];
+  // 지도에 원래 있는 가게나 역은 진짜 구글 장소다. 시험할 때 사용량이 줄지 않게 가짜 내용으로 바꾼다
+  return process.env.NEXT_PUBLIC_FAKE_PLACES === "1" ? MAP_PLACE : null;
 }

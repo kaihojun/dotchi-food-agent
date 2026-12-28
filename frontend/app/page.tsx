@@ -9,7 +9,8 @@ import {
   type MapMouseEvent,
 } from "@vis.gl/react-google-maps";
 import ChatPanel, { type Pin, type Place } from "@/components/ChatPanel";
-import MapFocus from "@/components/MapFocus";
+import MapFocus, { centerOn } from "@/components/MapFocus";
+import PlaceActions from "@/components/PlaceActions";
 import PlacePanel from "@/components/PlacePanel";
 import PlaceSearch from "@/components/PlaceSearch";
 import ReachCircle from "@/components/ReachCircle";
@@ -23,11 +24,14 @@ import {
   type ChatBook,
 } from "@/lib/chats";
 import { distanceM } from "@/lib/directions";
-import { useSaved, type SavedPlace } from "@/lib/saved";
+import { useSaved, useSpots, type SavedPlace } from "@/lib/saved";
 
 const API_KEY = process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY ?? "";
 const RADIUS_OPTIONS = [300, 500, 1000];
 const WIDE_SCREEN = "(min-width: 768px)"; // 테일윈드의 md
+
+/** 추천 카드가 아닌 곳에서 연 장소. 저장한 가게의 위치는 useSpots에 있다 */
+type Opened = { id: string; name: string; pin?: Pin };
 
 export default function Home() {
   const [{ chats, currentId }, setBook] = useState<ChatBook>({
@@ -42,14 +46,20 @@ export default function Home() {
   const followInfo = useRef(true);
 
   const saved = useSaved();
-  // 지도의 하트나 저장 목록에서 연 가게
-  const [openedSaved, setOpenedSaved] = useState<SavedPlace | null>(null);
+  const spots = useSpots();
+  // 지도에 원래 있는 장소, 하트, 저장 목록에서 연 곳
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const openedPin = opened ? (opened.pin ?? spots[opened.id]) : undefined;
 
-  // 지도에서 크게 보여줄 가게. 저장한 가게를 열었으면 그 가게가 먼저다
-  const activeId = openedSaved?.id ?? focus?.place.id;
+  // 지도에서 크게 보여줄 가게. 따로 연 장소가 있으면 그곳이 먼저다
+  const activeId = opened?.id ?? focus?.place.id;
 
-  // 검색으로 고른 장소의 ID (지도를 눌러 고른 위치면 null)
-  const [searchedId, setSearchedId] = useState<string | null>(null);
+  // 검색으로 고른 장소. 넓은 화면에서만 정보창을 띄운다
+  const [searched, setSearched] = useState<Required<Opened> | null>(null);
+  // 정보창을 연 장소를 지도에 표시할 자리
+  const spot = opened ? { id: opened.id, pin: openedPin } : searched;
+  // "핀 꽂기"를 누른 뒤, 지도에서 꽂을 곳을 누르기를 기다리는 중인지
+  const [placing, setPlacing] = useState(false);
   // 숫자가 바뀌면 검색창을 새로 만들어 비운다
   const [searchKey, setSearchKey] = useState(0);
   // 휴대폰에서만 쓴다. 넓은 화면에서는 지도가 늘 보인다
@@ -67,8 +77,10 @@ export default function Home() {
   );
 
   const movePin = useCallback(
-    (nextPin: Pin, name: string, placeId?: string) => {
-      setSearchedId(placeId ?? null);
+    (nextPin: Pin, name: string) => {
+      setSearched(null);
+      setOpened(null);
+      setPlacing(false);
       // 추천받은 가게의 번호는 지도에 그대로 둔다
       update(currentId, () => ({
         pin: nextPin,
@@ -80,11 +92,27 @@ export default function Home() {
     [currentId, update],
   );
 
+  /** 검색한 장소의 정보를 보여준다. 휴대폰은 정보창을 띄우지 않으므로 핀을 바로 옮긴다. */
+  const showSearched = useCallback(
+    (nextPin: Pin, name: string, id: string) => {
+      if (!matchMedia(WIDE_SCREEN).matches) {
+        movePin(nextPin, name);
+        return;
+      }
+      setSearched({ id, name, pin: nextPin });
+      setOpened(null);
+      setPlacing(false);
+      update(currentId, () => ({ selected: null, focus: null }));
+    },
+    [currentId, movePin, update],
+  );
+
   /** 가게 정보창을 연다. */
   const openInfo = useCallback(
     (id: number, place: Place, round: Place[]) => {
       followInfo.current = true;
-      setOpenedSaved(null);
+      setOpened(null);
+      setPlacing(false);
       update(id, () => ({
         places: round,
         selected: place,
@@ -96,7 +124,9 @@ export default function Home() {
 
   /** 지도의 하트나 저장 목록의 가게를 누르면 추천 가게의 정보창 자리에 그 가게를 보여준다. */
   function openSaved(place: SavedPlace) {
-    setOpenedSaved(place);
+    setOpened({ id: place.id, name: place.memo || "저장한 가게" });
+    setSearched(null);
+    setPlacing(false);
     update(currentId, () => ({ selected: null }));
   }
 
@@ -108,7 +138,7 @@ export default function Home() {
   /** 카드를 넘기면 지도가 그 가게와 함께 나온 가게들을 보여준다. 휴대폰은 정보창이 화면을 다 덮으므로 띄우지 않는다. */
   const viewPlace = useCallback(
     (id: number, place: Place, round: Place[]) => {
-      setOpenedSaved(null);
+      setOpened(null);
       const withPanel = followInfo.current && matchMedia(WIDE_SCREEN).matches;
       update(id, () => ({
         places: round,
@@ -131,7 +161,7 @@ export default function Home() {
   }
 
   function clearSearch() {
-    setSearchedId(null);
+    setSearched(null);
     setSearchKey((key) => key + 1);
   }
 
@@ -172,15 +202,39 @@ export default function Home() {
   /** 채팅을 바꾼다. 지도는 MapFocus가 그 채팅의 자리로 옮긴다. */
   function changeChat(change: (book: ChatBook) => ChatBook) {
     setBook(change);
-    setOpenedSaved(null);
+    setOpened(null);
+    setPlacing(false);
     clearSearch();
   }
 
+  /** 핀을 꽂은 자리는 이름을 모른다. 채팅 탭에서 음식 이름이 잘리지 않게 짧게 쓴다. */
+  function placePin(nextPin: Pin, name = "핀 위치") {
+    movePin(nextPin, name);
+    setSearchKey((key) => key + 1);
+  }
+
+  /** 평소에는 구글 지도처럼 누른 장소의 정보만 보여준다. 핀은 "핀 꽂기"로만 옮긴다. */
   function handleClick(event: MapMouseEvent) {
-    if (event.detail.latLng) {
-      movePin(event.detail.latLng, "지도에서 고른 위치");
-      setSearchKey((key) => key + 1);
+    const { latLng, placeId } = event.detail;
+    if (!latLng) return;
+    event.stop(); // 구글의 기본 말풍선 대신 우리 정보창을 쓴다
+    if (placing) {
+      placePin(latLng);
+      return;
     }
+    if (!placeId) {
+      setOpened(null);
+      return;
+    }
+    const place = places.find((item) => item.id === placeId);
+    if (place) {
+      openInfo(currentId, place, places);
+      return;
+    }
+    setOpened({ id: placeId, name: "지도에서 고른 장소", pin: latLng });
+    setSearched(null);
+    update(currentId, () => ({ selected: null }));
+    centerOn(event.map, latLng, true, 0); // 보던 확대 정도는 그대로 둔다
   }
 
   return (
@@ -188,8 +242,8 @@ export default function Home() {
       <main className="flex h-dvh flex-col md:flex-row">
         <div
           className={`relative overflow-hidden md:visible md:h-full md:flex-1 md:@container ${
-            // 휴대폰에서 가게를 보는 동안에는 카드가 다 보이도록 지도를 줄인다
-            !mapOpen ? "invisible h-0" : focus ? "h-1/4" : "h-[45%]"
+            // 휴대폰에서 가게를 보는 동안에는 카드가 다 보이도록 지도를 줄인다. 핀을 꽂을 때는 다시 키운다
+            !mapOpen ? "invisible h-0" : focus && !placing ? "h-1/4" : "h-[45%]"
           }`}
         >
           <Map
@@ -200,6 +254,7 @@ export default function Home() {
             streetViewControl={false}
             fullscreenControl={false}
             onClick={handleClick}
+            draggableCursor={placing ? "crosshair" : ""}
           >
             <AdvancedMarker position={pin} />
             {places.map((place, index) => (
@@ -221,7 +276,7 @@ export default function Home() {
                       : "h-8 w-8 bg-ink"
                   }`}
                 >
-                  {place.id === openedSaved?.id && <Ripple />}
+                  {place.id === opened?.id && <Ripple />}
                   <span className="relative">{place.number}</span>
                   {saved.some((item) => item.id === place.id) && (
                     <Heart className="absolute -right-2.5 -top-2.5 h-5 w-5" />
@@ -239,9 +294,19 @@ export default function Home() {
                 </div>
               </AdvancedMarker>
             ))}
+            {/* 저장했거나 추천한 가게는 하트나 번호가 이미 있다 */}
+            {spot?.pin &&
+              ![...saved, ...places].some((item) => item.id === spot.id) && (
+                <AdvancedMarker position={spot.pin} zIndex={200}>
+                  <div className="relative h-5 w-5 translate-y-1/2">
+                    <Ripple />
+                    <div className="relative h-5 w-5 rounded-full border-[3px] border-white bg-shu shadow" />
+                  </div>
+                </AdvancedMarker>
+              )}
             <SavedMarkers
               hiddenIds={places.map((place) => place.id)}
-              openedId={openedSaved?.id}
+              openedId={opened?.id}
               onOpen={openSaved}
             />
             <Circle
@@ -258,12 +323,38 @@ export default function Home() {
             )}
           </Map>
           <MapFocus chatId={currentId} pin={pin} focus={focus} />
-          <div className="absolute left-4 top-4 w-80 max-w-[calc(100%-2rem)] text-sm text-ink">
-            <div className={`mb-2 ${focus ? "max-md:hidden" : ""}`}>
-              <PlaceSearch key={searchKey} onSelect={movePin} />
+          {/* 휴대폰에서 가게를 보는 동안에는 검색창과 기준 위치를 숨기고 한 줄만 남긴다 */}
+          <div className="pointer-events-none absolute inset-x-4 top-4 grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2 text-sm text-ink *:pointer-events-auto">
+            <div className={`max-w-80 ${focus ? "max-md:hidden" : ""}`}>
+              <PlaceSearch key={searchKey} onSelect={showSearched} />
             </div>
-            <div className="flex items-center gap-2">
-              <p className="min-w-0 truncate rounded bg-paper px-3 py-1.5 shadow max-md:py-2.5">
+            <button
+              onClick={() => {
+                setPlacing(!placing);
+                setSearched(null);
+              }}
+              aria-pressed={placing}
+              className={`col-start-2 row-start-1 flex h-12 justify-self-end items-center gap-1.5 whitespace-nowrap rounded-lg px-4 text-base font-bold text-white shadow-lg ${
+                placing ? "bg-ink" : "bg-shu hover:bg-shu-dark"
+              }`}
+            >
+              {!placing && (
+                <svg viewBox="0 0 24 24" aria-hidden className="h-5 w-5 fill-current">
+                  <path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7Zm0 9.5a2.5 2.5 0 1 1 0-5 2.5 2.5 0 0 1 0 5Z" />
+                </svg>
+              )}
+              {placing ? "취소" : "핀 꽂기"}
+            </button>
+            <div
+              className={`col-span-2 row-start-2 flex max-w-80 items-center gap-2 md:@[43rem]:col-span-1 ${
+                focus ? "max-md:col-span-1 max-md:row-start-1" : ""
+              }`}
+            >
+              <p
+                className={`min-w-0 truncate rounded bg-paper px-3 py-1.5 shadow max-md:py-2.5 ${
+                  focus ? "max-md:hidden" : ""
+                }`}
+              >
                 기준: {pinName}
               </p>
               <div
@@ -289,31 +380,60 @@ export default function Home() {
                 ))}
               </div>
             </div>
+            {placing && (
+              <p
+                role="status"
+                // 버튼 바로 아래. 지도가 좁으면 범위 버튼 아래로 내려간다
+                className="col-span-2 row-start-3 justify-self-end whitespace-nowrap rounded-lg bg-ink px-3 py-2 text-white shadow-lg md:@[43rem]:col-span-1 md:@[43rem]:col-start-2 md:@[43rem]:row-start-2"
+              >
+                맛집을 찾을 곳을 지도에서 눌러 주세요.
+              </p>
+            )}
           </div>
-          {searchedId && (
+          {searched && (
             <PlacePanel
-              placeId={searchedId}
-              name={pinName}
+              placeId={searched.id}
+              name={searched.name}
               side="left"
-              onClose={() => setSearchedId(null)}
+              actions={
+                <PlaceActions
+                  key={searched.id}
+                  placeId={searched.id}
+                  name={searched.name}
+                  pin={searched.pin}
+                  onPlacePin={(nextPin) => placePin(nextPin, searched.name)}
+                />
+              }
+              onClose={() => setSearched(null)}
             />
           )}
-          {openedSaved && (
+          {opened && (
             <PlacePanel
-              placeId={openedSaved.id}
-              name={openedSaved.memo || "저장한 가게"}
+              placeId={opened.id}
+              name={opened.name}
               side="right"
               origin={pin}
-              onClose={() => setOpenedSaved(null)}
+              distance={openedPin && distanceM(pin, openedPin)}
+              lowered={placing}
+              actions={
+                <PlaceActions
+                  key={opened.id}
+                  placeId={opened.id}
+                  pin={openedPin}
+                  onPlacePin={(nextPin) => placePin(nextPin)}
+                />
+              }
+              onClose={() => setOpened(null)}
             />
           )}
-          {selected && !openedSaved && (
+          {selected && !opened && (
             <PlacePanel
               placeId={selected.id}
               name={selected.name}
               side="right"
               origin={pin}
               distance={distanceM(pin, selected)}
+              lowered={placing}
               onClose={closeInfo}
             />
           )}
@@ -331,7 +451,7 @@ export default function Home() {
               changeChat((book) => addChat(book, firstMessage))
             }
             onCloseChat={(id) => changeChat((book) => closeChat(book, id))}
-            openedSavedId={openedSaved?.id}
+            openedSavedId={opened?.id}
             onOpenSaved={openSaved}
             onStart={(id) => update(id, () => ({ started: true }))}
             onPlaces={showPlaces}

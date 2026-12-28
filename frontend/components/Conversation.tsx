@@ -61,7 +61,7 @@ type Message = {
 
 const WELCOME: Message = {
   role: "dotchi",
-  text: "무엇을 먹고 싶으세요?\n- 음식을 고르면 근처 맛집을 비교해 드려요\n- \"시부야에서 라멘\"처럼 지역을 말해도 돼요",
+  text: "원하는 위치에 핀을 꽂고 채팅을 시작해 주세요.\n- \"핀 꽂기\"로 고른 위치 근처에서 찾아요\n- \"시부야에서 라멘\"처럼 지역을 말해도 돼요",
 };
 
 const EXAMPLES: QuickReply[] = [
