@@ -152,7 +152,7 @@ def check_shape(run: dict) -> list[str]:
     for turn in turns:
         if re.search(r"\*\*|^#", turn["reply"], re.MULTILINE):
             problems.append("꾸밈 기호를 씀")
-        if ending(turn) and turn["reply"].count("\n- ") > 4:
+        if ending(turn) and turn["reply"].count("\n- ") > 5:  # 두 가게에 2개씩, 코드가 붙이는 대기 정보 1개
             problems.append("이유가 너무 많음")
     return problems
 

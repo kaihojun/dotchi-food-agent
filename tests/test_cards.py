@@ -223,8 +223,8 @@ class ChatTest(unittest.TestCase):
         self.use(ScriptedLLM(search(), call("write_cards", cards=[card]), AIMessage("[1]")))
         self.assertEqual(self.send("아부라소바")["places"][0]["cons"], ["예약 불가"])
 
-    def test_빈_답은_오류로_처리하고_다시_보낼_수_있다(self):
-        self.use(ScriptedLLM(search(), AIMessage(""), AIMessage("다시 답해요")))
+    def test_빈_답이_두_번_오면_오류로_처리하고_다시_보낼_수_있다(self):
+        self.use(ScriptedLLM(search(), AIMessage(""), AIMessage(""), AIMessage("다시 답해요")))
         with self.assertRaises(RuntimeError):
             self.send("아부라소바")
         self.assertEqual(self.send("다시")["reply"], "다시 답해요")

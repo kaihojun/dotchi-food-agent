@@ -47,7 +47,11 @@ PRAISE_WORDS = set(
     "진한 진하 깊은 깊고 묵직 가벼 가볍 담백 깔끔 고소 부드 바삭 쫄깃 촉촉 신선 정통 전통 고급 특별 최고 "
     "유명 저렴 합리 조용 고요 차분 아늑 편안 편한 편하 친절 넓은 넓고 여유".split()
 )
-CROWD = re.compile(r"줄이|줄을|대기|기다|붐비|붐빔|붐벼|혼잡|여유롭|한산|한적")
+CROWD = re.compile(r"줄이|줄을|대기|웨이팅|기다|붐[비빔빕벼볐빌]|혼잡|여유롭|한산|한적|바로 입장")
+# 사용자가 줄이나 대기를 신경 쓴다는 말. "반경을 줄이고"는 아니다
+ASKS_CROWD = re.compile(
+    r"줄[이을은도]?\s*(?:안|서|없|짧|길|적)|웨이팅|대기|기다|붐[비빔빕벼볐빌]|혼잡|한산|한적|사람[이은]?\s*(?:없|적|많)"
+)
 # 답변 끝에 코드가 붙이는 꼬리 질문
 ASK_DECIDE = "추천한 가게로 할까요? 다른 곳도 보고 싶으면 말해 주세요."
 ASK_CAFE = "식사 후에 갈 근처 카페나 디저트 가게도 찾아볼까요?"
@@ -250,6 +254,35 @@ def clean_reasons(reply: str, source: str) -> str:
     )
 
 
+def asks_crowd(messages: list) -> bool:
+    """사용자가 줄이나 대기를 말한 적이 있는지. 코드가 덧붙인 글은 빼고 본다."""
+    said = [m.text for m in messages if m.type == "human" or m.text.startswith("사용자의 답:")]
+    added = r"\n+(?:화면의 가게 번호|직전에 덧붙인 질문|아직 안 본 선택지|\[현재 상황\])"
+    return any(ASKS_CROWD.search(re.split(added, text)[0]) for text in said)
+
+
+def add_crowd(reply: str, place: dict, card: dict) -> str:
+    """추천한 가게의 이유에 대기 정보가 빠졌으면 한 줄 붙인다. 추천한 가게는 바꾸지 않는다."""
+    lines = reply.split("\n")
+    start = next((i for i, line in enumerate(lines) if line.startswith("추천:")), None)
+    if start is None:
+        return reply
+    end = start + 1
+    while end < len(lines) and lines[end].startswith("- "):
+        end += 1
+    reasons = " ".join(lines[start + 1:end])
+    # 카드에 적힌 짧은 말을 먼저 쓰고, 없으면 가게 설명의 문장을 그대로 쓴다
+    in_card = [line for key in ("cons", "pros", "features") for line in card[key] if CROWD.search(line)]
+    if known := in_card or crowd_info(place):
+        # 첫 문장이면 앞에 "**이름** (별점 · 주소) 은(는)"이 붙어 있다
+        note = "- 대기·혼잡: " + re.sub(r"^.*은\(는\)\s*", "", known[0], flags=re.DOTALL)
+        is_told = CROWD.search(reasons)
+    else:
+        note = "- 대기 정보는 확인할 수 없어요"
+        is_told = re.search(r"확인할 수 없|정보가 없", " ".join(lines[:end]))
+    return reply if is_told else "\n".join([*lines[:end], note, *lines[end:]])
+
+
 def place_group(rating: float | None, reviews: int | None) -> str | None:
     """후보를 인기 가게와 숨은 가게로 나눈다. 기준에 못 미치면 None."""
     if rating is None or reviews is None or rating < MIN_RATING:
@@ -338,12 +371,16 @@ def open_label(day: date) -> str:
     return "지금 영업 중인 곳만" if day == japan_now().date() else f"{date_label(day)}에 여는 곳만"
 
 
+def crowd_info(place: dict) -> list[str]:
+    """가게 설명에서 줄이나 혼잡을 말한 문장만 뽑는다."""
+    return [s.strip() for s in re.split(r"(?<=다)\.", place["description"]) if CROWD.search(s)]
+
+
 def for_ai(place: dict, user_radius: int, visit: str | None = None) -> dict:
     """AI가 판단에 쓰는 정보만 고른다. 주소나 좌표는 빼서 토큰을 아낀다."""
     info = hours_info(place, visit_day(visit))
     similar = {"비슷한 음식": place["food"]} if place["food"] != place["topic"] else {}
     words = menu_words(place["description"])
-    crowd = [s.strip() for s in re.split(r"(?<=다)\.", place["description"]) if CROWD.search(s)]
     return {
         **{key: place[key] for key in
            ["no", "name", "rating", "reviews", "price", "distance_m", "description"]},
@@ -354,7 +391,7 @@ def for_ai(place: dict, user_radius: int, visit: str | None = None) -> dict:
             "오늘 영업시간": info["hours"], "영업 상태": info["status"] or NO_INFO,
         }),
         "특별 영업일": info["special_days"],
-        "대기·혼잡": crowd or NO_INFO,
+        "대기·혼잡": crowd_info(place) or NO_INFO,
         **({"낱말 뜻": words} if words else {}),
     }
 
@@ -1011,10 +1048,25 @@ def pick_follow_up(reply: str, state: dict) -> str | None:
     return ASK_MORE
 
 
+def ask_ai(messages: list):
+    """AI를 부른다. 글도 도구도 없는 빈 답이 오면 한 번만 다시 묻는다."""
+    for _ in range(2):
+        response = llm_with_tools.invoke(messages)
+        if response.tool_calls or response.text.strip():
+            return response
+        # 대화 내용은 남기지 않고, 왜 멈췄는지만 남긴다
+        logging.warning(
+            "AI가 빈 답을 보냄: 멈춘 이유 %s, 토큰 %s",
+            response.response_metadata.get("stop_reason"), response.usage_metadata,
+        )
+    # 빈 답을 대화에 저장하면 다음 말부터 오류가 나므로 여기서 멈춘다
+    raise RuntimeError("AI가 빈 답을 보냈다")
+
+
 def agent(state: State):
     # RULES는 대화 내내 같아야 한다. 앞부분이 바뀌면 Claude가 이전 생각을 이어받지 못하고
     # 오류를 낸다. 시각처럼 바뀌는 정보는 situation()으로 새 메시지에 붙인다
-    response = llm_with_tools.invoke([SYSTEM] + state["messages"])
+    response = ask_ai([SYSTEM] + state["messages"])
     said = None
     if not response.tool_calls and (lone := state.get("lone")):
         # AI의 메시지는 그대로 두고 화면에 보여줄 글만 바꾼다
@@ -1340,6 +1392,10 @@ def chat(
     said = " ".join(m.text for m in result["messages"] if m.type == "human")
     meanings = " ".join(menu_words(source).values())
     reply = clean_reasons(reply, f"{source} {meanings} {said}")
+    if places and asks_crowd(result["messages"]):
+        picked = re.search(r"^추천:.*\[(\d+)\]", reply, re.MULTILINE)
+        if picked and (no := int(picked[1])) in order:
+            reply = add_crowd(reply, by_no[no], places[order.index(no)])
     # 줄 맨 앞의 번호 앞에는 빈칸을 두지 않는다
     text = re.sub(r"[ \t]*\[(\d+)\]", to_label, reply)
     # AI가 스스로 반경을 넓혔으면, 검색한 뒤 첫 답에서 한 번 알린다
