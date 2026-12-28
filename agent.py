@@ -34,7 +34,7 @@ MIN_PER_GROUP = 2  # 그룹마다 이만큼 모이면 충분하다고 본다
 GROUP_LIMITS = {"인기": 10, "숨은": 5}  # 그룹별 최대 후보 수
 GROUP_LABELS = {"인기": "리뷰 많은 인기 가게", "숨은": "리뷰 적은 숨은 가게"}
 POPULAR_REVIEWS = 300  # 임시 값
-FEW_REVIEWS = 10  # 임시 값
+FEW_REVIEWS = 50  # 이보다 적으면 카드에 "리뷰가 아주 적음"이라고 알린다
 NO_INFO = "정보 없음"
 # 어느 단계가 느린지 서버 기록에 남긴다. 대화 내용은 적지 않는다
 TIMES = logging.getLogger("dotchi.time")
