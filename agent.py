@@ -2,7 +2,9 @@ import logging
 import math
 import operator
 import re
+import time
 import unicodedata
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
 from typing import Annotated, Literal
 
@@ -27,12 +29,28 @@ MAX_SEARCHES = 3  # 메시지 하나에 허용하는 구글 검색 횟수
 MAX_MOVES = 2  # 메시지 하나에 허용하는 위치 이동 횟수
 MIN_RATING = 4.0
 MAX_CARDS = 4  # 한 번에 보여주는 카드 수. 후보가 더 많으면 사용자에게 물어 좁힌다
+ENOUGH_POPULAR = 3  # 인기 가게가 이만큼이면 숨은 가게가 모자라도 바로 답한다. 넓혀 찾으면 그만큼 느려진다
 MIN_PER_GROUP = 2  # 그룹마다 이만큼 모이면 충분하다고 본다
 GROUP_LIMITS = {"인기": 10, "숨은": 5}  # 그룹별 최대 후보 수
 GROUP_LABELS = {"인기": "리뷰 많은 인기 가게", "숨은": "리뷰 적은 숨은 가게"}
 POPULAR_REVIEWS = 300  # 임시 값
 FEW_REVIEWS = 10  # 임시 값
 NO_INFO = "정보 없음"
+# 어느 단계가 느린지 서버 기록에 남긴다. 대화 내용은 적지 않는다
+TIMES = logging.getLogger("dotchi.time")
+TIMES.setLevel(logging.INFO)
+
+
+@contextmanager
+def timed(step: str):
+    """걸린 시간을 기록한다. 안에서 적은 말은 뒤에 붙는다."""
+    start, notes = time.perf_counter(), []
+    try:
+        yield notes
+    finally:
+        TIMES.info("%s %.1f초%s", step, time.perf_counter() - start, "".join(f" · {note}" for note in notes))
+
+
 # 이때는 쉬는 가게가 많다. 구글에 따로 적힌 시간이 없으면 평소대로 연다고 보지 않는다
 KNOWN_DAYS = 7
 YEAR_END = {(12, 30), (12, 31), (1, 1), (1, 2), (1, 3)}
@@ -63,7 +81,7 @@ RULES = """너는 일본 맛집 추천 agent다.
 [순서]
 1. 검색은 늘 지도의 핀 주변에서 한다. 사용자가 지역을 말하지 않으면 묻지 말고 지금 핀을 쓴다. 핀과 다른 역, 동네, 도시를 말하면 검색하기 전에 move_pin으로 핀을 옮긴다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
-3. 판정이 "충분"이면 더 검색하지 않는다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 ask_user로 없다고 알리고, 반경을 넓힐지 다른 음식을 찾을지 묻는다.
+3. 판정이 "충분"이면 더 검색하지 않는다. "인기 가게만으로 충분"이면 사용자가 숨은 가게를 원한다고 말했을 때만 "부족"으로 본다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 ask_user로 없다고 알리고, 반경을 넓힐지 다른 음식을 찾을지 묻는다.
 4. 검색이 끝나면 ask_group으로 인기 가게와 숨은 가게 중 어느 쪽이 좋은지 묻는다. 이때 가게 이름이나 카드를 먼저 보여주지 않는다. 다음 경우에는 묻지 않고 5번으로 간다.
    - 사용자가 유명한 곳이나 숨은 곳을 원한다고 이미 말했다.
    - 한 그룹에만 가게가 있다. 비교 질문에는 코드가 이 사실을 적는다. 비교 질문 없이 추천할 때만 "이 근처에는 인기 가게만 있어요"처럼 직접 알린다.
@@ -429,14 +447,20 @@ def judge(found: list[dict], radius_m: int, searches_left: int) -> str:
     if not lacking:
         return "\n".join(lines + ["판정: 충분"])
 
-    lines.append(f"판정: 부족 ({', '.join(lacking)}가 {MIN_PER_GROUP}곳 미만)")
+    # 숨은 가게를 원한다고 말했는지는 AI가 읽고 판단한다
+    has_popular = counts["인기"] >= ENOUGH_POPULAR
+    if has_popular:
+        lines.append(f"판정: 인기 가게만으로 충분 (숨은 가게는 {MIN_PER_GROUP}곳 미만)")
+    else:
+        lines.append(f"판정: 부족 ({', '.join(lacking)}가 {MIN_PER_GROUP}곳 미만)")
     options = []
     if searches_left > 0:
         if radius_m < MAX_RADIUS:
             options.append(f"반경 넓히기(다음 반경 {min(radius_m * 2, MAX_RADIUS)}m)")
         options.append("비슷한 음식으로 검색")
     options.append("멈추기")
-    lines.append(f"고를 수 있는 행동: {', '.join(options)} / 남은 검색 {searches_left}번")
+    when = "사용자가 숨은 가게를 원할 때만 " if has_popular else ""
+    lines.append(f"{when}고를 수 있는 행동: {', '.join(options)} / 남은 검색 {searches_left}번")
     return "\n".join(lines)
 
 
@@ -453,7 +477,8 @@ def move_pin(place: str, label: str, runtime: ToolRuntime) -> Command:
 
     if moves >= MAX_MOVES:
         return reply(f"거절: 메시지 하나에 핀은 {MAX_MOVES}번까지 옮긴다.")
-    found = find_location(place)
+    with timed("구글 위치 찾기"):
+        found = find_location(place)
     if not found:
         return reply(f"거절: 일본에서 {place}을 찾지 못했다. 핀은 그대로다. ask_user로 어느 역 근처인지 물어라.")
     pin = {"lat": found["lat"], "lng": found["lng"]}
@@ -510,7 +535,9 @@ def search_restaurants(
     same_chain = 0
 
     nearby = []
-    for place in find_places(food, pin, radius_m, category == "카페"):
+    with timed(f"구글 검색 {radius_m}m"):
+        results = find_places(food, pin, radius_m, category == "카페")
+    for place in results:
         distance = distance_m(pin, place)
         if distance > radius_m or place["id"] in found_ids:
             continue
@@ -1051,7 +1078,11 @@ def pick_follow_up(reply: str, state: dict) -> str | None:
 def ask_ai(messages: list):
     """AI를 부른다. 글도 도구도 없는 빈 답이 오면 한 번만 다시 묻는다."""
     for _ in range(2):
-        response = llm_with_tools.invoke(messages)
+        with timed("AI") as notes:
+            response = llm_with_tools.invoke(messages)
+            notes.append(", ".join(call["name"] for call in response.tool_calls) or "답변")
+            if response.usage_metadata:
+                notes.append(f"출력 {response.usage_metadata['output_tokens']}토큰")
         if response.tool_calls or response.text.strip():
             return response
         # 대화 내용은 남기지 않고, 왜 멈췄는지만 남긴다

@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from agent import chat, hours_on
 
 load_dotenv()
+logging.basicConfig()  # agent의 단계별 시간이 서버 기록에 나오게 한다
 API_KEY = os.environ["GOOGLE_MAPS_API_KEY"]
 URL = "https://mapstools.googleapis.com/v1:searchText"
 

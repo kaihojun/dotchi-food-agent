@@ -50,6 +50,17 @@ class EmptyTest(SafetyTest):
         self.assertFalse([m for m in self.llm.received[-1] if m.type == "ai"])  # 빈 답이 남지 않는다
 
 
+class TimeTest(SafetyTest):
+    def test_단계별_시간을_남기고_대화는_남기지_않는다(self):
+        self.use(SEARCH, AIMessage("비밀 답변"))
+        with patch.object(agent.TIMES, "disabled", False), self.assertLogs(agent.TIMES) as logs:
+            self.send("비밀 질문")
+        text = "\n".join(logs.output)
+        self.assertRegex(text, r"AI \d+\.\d초 · search_restaurants")
+        self.assertRegex(text, r"구글 검색 500m \d+\.\d초")
+        self.assertNotIn("비밀", text)
+
+
 class CrowdTest(SafetyTest):
     def recommend(self, message, reply, *numbers):
         self.use(SEARCH, call("write_cards", cards=[CARDS[no - 1] for no in numbers or (1, 2)]), AIMessage(reply))

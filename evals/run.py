@@ -6,6 +6,7 @@
 
 가게 이름과 구글 정보는 화면에만 보여주고, report.md에는 점수만 저장한다.
 """
+import logging
 import re
 import statistics
 import sys
@@ -79,7 +80,9 @@ def play(case: Case) -> dict:
                 result = send(label, {"group": case.group, "open_only": False})
             elif choices and not choices["more"]:  # 좁히는 질문. 취향은 카드를 본 뒤에 말한다
                 result = send("상관없어요, 골라 주세요", {"option": 0})
-            elif ending(result) or not result["places"] or answered:
+            elif not result["places"] or answered or ending(result) == "선택":
+                break
+            elif ending(result) and case.taste:  # 취향을 묻지 않고 바로 추천했다
                 break
             elif case.taste:
                 answered, result = True, send(case.taste)
@@ -267,6 +270,7 @@ def make_report(runs: list[dict]) -> str:
 
 
 def main() -> None:
+    logging.basicConfig()  # 단계별 시간도 함께 보여준다
     fake = "--fake" in sys.argv
     numbers = {int(arg) for arg in sys.argv[1:] if arg != "--fake"}
     if fake:

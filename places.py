@@ -129,6 +129,20 @@ def find_price(description: str) -> str | None:
     return None
 
 
+# 구글 설명이 일본어를 소리 나는 대로만 옮긴 말. 처음 읽을 때 바꿔야 AI와 카드가 같은 말을 쓴다
+GOOGLE_WORDS = {"생카키": "생굴"}
+# 바꾼 말은 받침으로 끝나므로 뒤의 조사도 맞춘다
+PARTICLES = {"와": "과", "가": "이", "는": "은", "를": "을"}
+
+
+def fix_words(text: str) -> str:
+    for wrong, right in GOOGLE_WORDS.items():
+        text = re.sub(
+            rf"{wrong}([와가는를](?![가-힣]))?", lambda m: right + PARTICLES.get(m[1], ""), text
+        )
+    return text
+
+
 def parse_places(data: dict) -> list[dict]:
     """구글 응답을 agent가 쓰기 쉬운 목록으로 바꾼다."""
     paragraphs = data.get("summary", "").split("\n\n")
@@ -148,7 +162,7 @@ def parse_places(data: dict) -> list[dict]:
             "hours": parse_hours(description),
             "chain": find_chain(description),
             "site": find_site(description),
-            "description": re.sub(r"\s*\[\d+\]", "", description),
+            "description": fix_words(re.sub(r"\s*\[\d+\]", "", description)),
             "lat": place["location"]["latitude"],
             "lng": place["location"]["longitude"],
             "url": links["placeUrl"],

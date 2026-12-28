@@ -7,6 +7,7 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 
 import agent
+from places import parse_places
 from words import fix_typos, food_name, menu_words, translate, unknown_words
 from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
@@ -73,7 +74,8 @@ class WordTest(unittest.TestCase):
     def test_아는_낱말로만_된_메뉴는_코드가_옮긴다(self):
         cases = [("抹茶パフェ", "말차 파르페"), ("金目鯛の煮付け", "금눈돔 조림"), ("だし巻き玉子", "일본식 달걀말이"),
                  ("縞ホッケの開き", "임연수어 반건조 구이"), ("のどぐろ煮干し", "말린 눈볼대"),
-                 ("ロースかつ定食", "등심 카츠 정식"), ("特製ラーメン", None), ("TKG", None)]
+                 ("ロースかつ定食", "등심 카츠 정식"), ("特製ラーメン", None), ("TKG", None),
+                 ("牛かつ定食", "규카츠 정식"), ("和牛カツ", "와규 카츠")]
         for name, korean in cases:
             with self.subTest(name):
                 self.assertEqual(translate(name), korean)
@@ -94,10 +96,22 @@ class WordTest(unittest.TestCase):
             ("마사시의 라멘", "店主マサシ", "마사시의 라멘"),
             ("연어와 참치", "いくら丼", "연어와 참치"),  # 조사는 오타가 아니다
             ("츠케멘과 고등어", "つけ麺 さば", "츠케멘과 고등어"),
+            ("우카츠 150g", "牛かつ150g", "규카츠 150g"),
+            ("규우카츠 정식", "牛かつ定食", "규카츠 정식"),
+            ("규카츠와 돈카츠", "牛かつ とんかつ", "규카츠와 돈카츠"),
         ]
         for text, source, expected in cases:
             with self.subTest(text, source=source):
                 self.assertEqual(fix_typos(text, source), expected)
+
+    def test_구글이_소리대로_적은_말을_바꾼다(self):
+        data = {"summary": "생카키와 생우니가 인기입니다. 4.5★ (100) [0]", "places": [{
+            "id": "a", "attribution": {"title": "가"}, "googleMapsLinks": {"placeUrl": "u"},
+            "location": {"latitude": 1, "longitude": 1},
+        }]}
+        text = parse_places(data)[0]["description"]
+        self.assertIn("생굴과 생우니", text)
+        self.assertEqual(agent.pick_menus([{"name": "생굴", "korean": ""}], text), ["생굴"])
 
     def test_깨진_번역은_보여주지_않는다(self):
         menus = [{"name": "濃厚そば", "korean": "쌌쓤한 소바"}]

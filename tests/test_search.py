@@ -76,6 +76,19 @@ class SearchTest(unittest.TestCase):
         self.assertEqual(result["places"][0]["name"], "숨은2")
         self.assertTrue(result["places"][0]["outside_radius"])
 
+    def test_인기_가게가_3곳이면_숨은_가게가_없어도_충분하다(self):
+        places = {"油そば": [place(f"인기{i}", 100 * i, 900) for i in (1, 2, 3)]}
+        self.run_agent(places, search(500), AIMessage("끝"))
+        self.assertIn("판정: 인기 가게만으로 충분", self.result(1))
+        self.assertNotIn("부족", self.result(1))
+        # 숨은 가게를 원하는 사용자를 위해 넓히는 방법은 남겨 둔다
+        self.assertIn("사용자가 숨은 가게를 원할 때만 고를 수 있는 행동: 반경 넓히기(다음 반경 1000m)", self.result(1))
+
+    def test_숨은_가게만_많으면_여전히_부족하다(self):
+        places = {"油そば": [place(f"숨은{i}", 100 * i, 50) for i in (1, 2, 3)]}
+        self.run_agent(places, search(500), AIMessage("끝"))
+        self.assertIn("판정: 부족 (인기 가게가 2곳 미만)", self.result(1))
+
     def test_부족해도_AI가_멈출_수_있다(self):
         places = {"油そば": [place("숨은1", 100, 50)]}
         result = self.run_agent(places, search(500), AIMessage("[1]뿐이에요"))
