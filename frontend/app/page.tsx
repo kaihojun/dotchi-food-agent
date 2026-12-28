@@ -124,7 +124,7 @@ export default function Home() {
 
   /** 지도의 하트나 저장 목록의 가게를 누르면 추천 가게의 정보창 자리에 그 가게를 보여준다. */
   function openSaved(place: SavedPlace) {
-    setOpened({ id: place.id, name: place.memo || "저장한 가게" });
+    setOpened({ id: place.id, name: place.memo || "저장한 곳" });
     setSearched(null);
     setPlacing(false);
     update(currentId, () => ({ selected: null }));

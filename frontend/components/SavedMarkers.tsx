@@ -59,7 +59,7 @@ export default function SavedMarkers({ hiddenIds, openedId, onOpen }: Props) {
       <AdvancedMarker
         key={place.id}
         position={spot}
-        title={place.memo || "저장한 가게"}
+        title={place.memo || "저장한 곳"}
         zIndex={isOpen ? 200 : undefined}
         onClick={() => {
           onOpen(place);

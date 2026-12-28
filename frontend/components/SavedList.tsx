@@ -197,7 +197,7 @@ export default function SavedList({ openedId, onOpen, onFind }: Props) {
         />
       )}
       <p className="mt-2 text-xs text-muted">
-        가게 {saved.length}곳 · 이 브라우저에만 {MAX_SAVED}곳까지 저장돼요.
+        저장 {saved.length}곳 · 이 브라우저에만 {MAX_SAVED}곳까지 저장돼요.
       </p>
       {/* 여행이나 날별로 목록을 나누면 날을 바꿀 때마다 구글에 다시 묻게 된다. 한 목록에 두고 바탕색으로 나눈다 */}
       <ul className="grid grid-cols-1 @lg:grid-cols-2">
@@ -232,7 +232,7 @@ export default function SavedList({ openedId, onOpen, onFind }: Props) {
                     {row.trip.name}
                   </h2>
                   <p className="text-sm">
-                    {periodLabel(row.trip.start, row.trip.end)} · 가게 {row.count}곳
+                    {periodLabel(row.trip.start, row.trip.end)} · 저장 {row.count}곳
                   </p>
                 </div>
                 <button
@@ -333,7 +333,7 @@ export default function SavedList({ openedId, onOpen, onFind }: Props) {
         <div className="flex flex-col items-center gap-2 px-4 py-12 text-center text-sm">
           <Heart className="h-14 w-14" />
           <p className="mt-1 font-display text-xl font-bold">
-            아직 저장한 가게가 없어요
+            아직 저장한 곳이 없어요
           </p>
           <p className="text-muted">
             마음에 드는 가게에서 ♡ 저장을 누르면

@@ -128,7 +128,7 @@ export default function ChatPanel({
             "대화로 돌아가기"
           ) : (
             <>
-              저장<span className="max-md:sr-only">한 가게</span> {savedCount}
+              저장<span className="max-md:sr-only">한 곳</span> {savedCount}
             </>
           )}
         </button>

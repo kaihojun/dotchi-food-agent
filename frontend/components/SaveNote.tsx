@@ -73,7 +73,7 @@ export default function SaveNote({ place, saved, open, onOpen }: Props) {
           title={
             <>
               <span className="block text-sm text-shu-dark">
-                <span aria-hidden>♥ </span>저장한 가게
+                <span aria-hidden>♥ </span>저장한 곳
               </span>
               {place.name}
             </>
