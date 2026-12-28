@@ -47,16 +47,20 @@ class GroupTest(unittest.TestCase):
         choices = result["choices"]
         self.assertEqual([g["count"] for g in choices["groups"]], [1, 2])
         self.assertEqual([g["open_count"] for g in choices["groups"]], [1, 0])
-        self.assertTrue(choices["show_open_only"])
+        self.assertEqual(choices["open_label"], "지금 영업 중인 곳만")
         self.assertNotIn("open_only", choices)  # 칸을 켜는 것은 사용자만 한다
 
     def test_방문_시점에_따라_선택_칸이_바뀐다(self):
-        for visit, shown in [("오늘", True), ("다른 날", False)]:
+        # 1월 1일은 1번이 쉬고 2번은 확인이 필요하다. 12월 29일은 둘 다 연다
+        for visit, label, counts in [("2027-01-01", "1월 1일(금)에 여는 곳만", [0, 0]),
+                                     ("2026-12-29", "12월 29일(화)에 여는 곳만", [1, 1])]:
             with self.subTest(visit):
                 self.thread = str(uuid.uuid4())
-                self.use(search(), call("ask_group", visit=visit))
-                choices = self.send()["choices"]
-                self.assertEqual(choices["show_open_only"], shown)
+                self.use(search(), call("ask_group", visit_date=visit))
+                result = self.send()
+                self.assertEqual(result["visit"], visit)
+                self.assertEqual(result["choices"]["open_label"], label)
+                self.assertEqual([g["open_count"] for g in result["choices"]["groups"]], counts)
 
     def test_고른_그룹의_카드만_쓸_수_있다(self):
         llm = self.use(
@@ -119,7 +123,7 @@ class GroupTest(unittest.TestCase):
         self.assertIn("글로 답했다: 둘 다 좋은데 줄 안 서는 곳", llm.received[2][-1].text)
 
     def test_버튼과_같은_말은_버튼으로_다룬다(self):
-        choices = {"groups": [], "show_open_only": True}
+        choices = {"groups": []}
         cases = [
             ("인기 가게로 보여줘", "인기"), ("유명한 곳이 좋아요", "인기"), ("숨은 가게!", "숨은"),
             ("둘 다 상관없어", "전체"), ("둘 다 보여줘", "전체"), ("아무거나 좋아요", "전체"),

@@ -65,7 +65,7 @@ class FollowUpTest(unittest.TestCase):
     def test_숨은_가게에_도전하는_문구를_보여준다(self):
         found = [{**p, "group": g, "distance_m": 100, "food": "a", "topic": "a"}
                  for p, g in zip(fake_places(), ["인기", "숨은"])]
-        question = agent.group_question(found, 500, "오늘")["question"]
+        question = agent.group_question(found, 500, agent.japan_now().date())["question"]
         self.assertIn("리뷰는 아직 적지만 별점은 4.0 이상", question)
 
 

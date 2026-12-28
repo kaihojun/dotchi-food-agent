@@ -34,6 +34,7 @@ POPULAR_REVIEWS = 300  # 임시 값
 FEW_REVIEWS = 10  # 임시 값
 NO_INFO = "정보 없음"
 # 이때는 쉬는 가게가 많다. 구글에 따로 적힌 시간이 없으면 평소대로 연다고 보지 않는다
+KNOWN_DAYS = 7
 YEAR_END = {(12, 30), (12, 31), (1, 1), (1, 2), (1, 3)}
 # 가게 설명에 없어도 카드 글에 쓸 수 있는 말의 앞 두 글자
 PLAIN_WORDS = set(
@@ -98,7 +99,7 @@ RULES = """너는 일본 맛집 추천 agent다.
 
 [영업시간]
 - 영업시간과 영업 상태는 코드가 계산해 도구 결과에 적어 준다. 그 값을 그대로 옮기고, 여러 가게의 시간을 "11시 전후"처럼 뭉뚱그리지 않는다.
-- 방문 날짜를 말하지 않았으면 오늘 가는 것으로 본다. 다른 날을 말했으면 write_cards의 visit_date에 그 날짜를 넣는다.
+- 가는 날은 마지막 [현재 상황]의 "가는 날"이다. 사용자가 이번에 글로 다른 날을 말했을 때만 ask_group이나 write_cards의 visit_date에 그 날짜를 넣는다. "다음 주쯤"처럼 날짜가 분명하지 않으면 넣지 않는다.
 - 오늘 가는 경우에는 연말연시 이야기를 쓰지 않는다. 다른 날에 가는데 영업시간에 "확인 필요"가 있으면 그날 여는지 확인할 수 없다고 쓴다. 사용자가 물은 날이 "특별 영업일"에 없고 연말연시나 공휴일일 때도, 평소 영업시간을 알려주되 그날 여는지는 확인할 수 없다고 쓴다. 평소처럼 연다고 말하지 않는다.
 - 영업이 끝났거나 쉬는 가게도 후보에서 빼지 않는다. 대신 상태를 알려서 사용자가 정하게 한다.
 - 영업시간과 특별 영업일은 카드에 나온다. 추천하는 가게가 지금 닫혀 있거나 가려는 날 쉴 때만 글에 쓴다.
@@ -171,6 +172,7 @@ class State(MessagesState):
     allowed: list | None  # 버튼으로 고른 후보 번호. 고르지 않았으면 None
     pool: list | None  # 첫 질문에서 고른 후보 번호. allowed와 달리 다시 검색할 때까지 남는다
     options: list | None  # 좁히는 질문의 선택지. id, label, numbers
+    visit: str | None  # 사용자가 글로 말한 가는 날(YYYY-MM-DD). 오늘이면 None
     lone: int | None  # 이번 메시지에서 카드를 쓴 가게가 하나뿐이면 그 번호
     said: str | None  # 코드가 추천 모양으로 고친 마지막 답변. 고치지 않았으면 None
     adds: bool  # 다른 그룹을 이어서 보는 중이라 화면 번호를 이어 붙일지
@@ -269,12 +271,24 @@ def japan_now() -> datetime:
     return datetime.now(JAPAN_TIME)
 
 
-def situation(pin: dict, radius: int) -> str:
+def visit_day(visit: str | None) -> date:
+    """가는 날. 고르지 않았거나 이미 지난 날이면 오늘이다."""
+    today = japan_now().date()
+    return max(date.fromisoformat(visit), today) if visit else today
+
+
+def as_visit(day: date) -> str | None:
+    """상태에 적는 모양으로 바꾼다. 자정이 지나도 "오늘"이 어제로 남지 않게 오늘은 None으로 둔다."""
+    return str(day) if day != japan_now().date() else None
+
+
+def situation(pin: dict, radius: int, visit: str | None = None) -> str:
     """사용자가 말할 때마다 그 메시지에 붙이는 현재 정보. 한번 붙인 뒤에는 고치지 않는다."""
     now = japan_now()
     return (
         "\n\n[현재 상황]\n"
         f"일본 현재 시각: {now:%Y-%m-%d %H:%M} ({WEEKDAYS[now.weekday()]}요일)\n"
+        f"가는 날: {f'{visit} {date_label(visit_day(visit))}' if visit else '오늘'}\n"
         f"핀: {pin}\n사용자가 고른 반경: {radius}m"
     )
 
@@ -284,23 +298,49 @@ def hours_info(place: dict, day: date | None = None) -> dict:
     now = japan_now()
     today = now.date()
     day = day or today
-    text = describe(times_on(place["hours"], day))
+    times = times_on(place["hours"], day)
+    text = describe(times)
     if text and day != today:
-        known = str(day) in place["hours"]["exceptions"]
-        if (day.month, day.day) in YEAR_END and not known:
+        if needs_check(place["hours"], day):
             text = f"확인 필요 (평소 {text})"
+        elif is_far(place["hours"], day):
+            text = f"{text} (평소 영업시간)"
         text = f"{date_label(day)} {text}"
     return {
         "hours": text or NO_INFO,
         # 영업 중인지는 오늘 갈 때만 뜻이 있다
         "status": open_status(place["hours"], now) if day == today else None,
         "special_days": special_days(place["hours"], today),
+        # 가는 날 쉬는지. 모르거나 확인이 필요하면 False
+        "closed": times == [] and not needs_check(place["hours"], day),
     }
 
 
-def for_ai(place: dict, user_radius: int) -> dict:
+def needs_check(hours: dict, day: date) -> bool:
+    """연말연시인데 그날의 영업시간이 따로 적혀 있지 않은지"""
+    return (day.month, day.day) in YEAR_END and str(day) not in hours["exceptions"]
+
+
+def is_far(hours: dict, day: date) -> bool:
+    """구글은 특별 영업일을 7일쯤 앞까지만 알려준다. 그 뒤는 평소 영업시간이다."""
+    return (day - japan_now().date()).days > KNOWN_DAYS and str(day) not in hours["exceptions"]
+
+
+def is_open(place: dict, day: date) -> bool:
+    """오늘이면 지금 영업 중인지, 다른 날이면 그날 여는지. 모르거나 확인이 필요하면 False."""
+    now, hours = japan_now(), place["hours"]
+    if day == now.date():
+        return open_status(hours, now) == "영업 중"
+    return bool(times_on(hours, day)) and not needs_check(hours, day)
+
+
+def open_label(day: date) -> str:
+    return "지금 영업 중인 곳만" if day == japan_now().date() else f"{date_label(day)}에 여는 곳만"
+
+
+def for_ai(place: dict, user_radius: int, visit: str | None = None) -> dict:
     """AI가 판단에 쓰는 정보만 고른다. 주소나 좌표는 빼서 토큰을 아낀다."""
-    info = hours_info(place)
+    info = hours_info(place, visit_day(visit))
     similar = {"비슷한 음식": place["food"]} if place["food"] != place["topic"] else {}
     words = menu_words(place["description"])
     crowd = [s.strip() for s in re.split(r"(?<=다)\.", place["description"]) if CROWD.search(s)]
@@ -310,8 +350,9 @@ def for_ai(place: dict, user_radius: int) -> dict:
         "그룹": place["group"],
         "고른 반경 밖": place["distance_m"] > user_radius,
         **similar,
-        "오늘 영업시간": info["hours"],
-        "영업 상태": info["status"] or NO_INFO,
+        **({"가는 날 영업시간": info["hours"]} if visit else {
+            "오늘 영업시간": info["hours"], "영업 상태": info["status"] or NO_INFO,
+        }),
         "특별 영업일": info["special_days"],
         "대기·혼잡": crowd or NO_INFO,
         **({"낱말 뜻": words} if words else {}),
@@ -472,7 +513,7 @@ def search_restaurants(
 
     return reply(
         f"검색 반경: {radius_m}m\n"
-        f"새 후보: {[for_ai(place, state['radius']) for place in new]}\n"
+        f"새 후보: {[for_ai(place, state['radius'], state.get('visit')) for place in new]}\n"
         f"별점이 {MIN_RATING} 미만이거나 없어서 뺀 가게: {low_rated}곳\n"
         f"같은 체인의 다른 지점이라 뺀 가게: {same_chain}곳\n"
         + judge(found + new, radius_m, MAX_SEARCHES - searches - 1)
@@ -501,19 +542,23 @@ def widened_notice(state: dict, shown: list[dict]) -> str | None:
     return text + (f" 고른 반경 밖의 가게 {outside}곳도 들어 있어요." if outside else "")
 
 
-def group_question(found: list[dict], user_radius: int, visit: str) -> dict:
-    """첫 질문과 버튼에 쓸 개수를 만든다. 숫자가 틀리지 않게 글도 코드가 쓴다."""
-    now = japan_now()
+def count_groups(found: list[dict], day: date) -> dict:
+    """첫 질문의 버튼에 쓸 개수를 센다."""
     groups = []
     for group, label in GROUP_LABELS.items():
         places = [p for p in found if p["group"] == group]
-        is_open = [p for p in places if open_status(p["hours"], now) == "영업 중"]
         groups.append({
             "group": group, "label": label,
-            "count": len(places), "open_count": len(is_open),
+            "count": len(places), "open_count": sum(is_open(p, day) for p in places),
         })
+    return {"groups": groups, "open_label": open_label(day)}
 
-    lines = ["근처에 " + ", ".join(f"{g['label']} {g['count']}곳" for g in groups) + "이 있어요."]
+
+def group_question(found: list[dict], user_radius: int, day: date) -> dict:
+    """첫 질문과 버튼에 쓸 개수를 만든다. 숫자가 틀리지 않게 글도 코드가 쓴다."""
+    choices = count_groups(found, day)
+    counts = ", ".join(f"{g['label']} {g['count']}곳" for g in choices["groups"])
+    lines = [f"근처에 {counts}이 있어요."]
     outside = sum(p["distance_m"] > user_radius for p in found)
     if outside:
         lines.append(f"고른 반경 밖의 가게 {outside}곳도 들어 있어요.")
@@ -527,11 +572,8 @@ def group_question(found: list[dict], user_radius: int, visit: str) -> dict:
     lines.append("어느 쪽이 좋으세요?")
     return {
         "question": "\n".join(lines),
-        "choices": {
-            "groups": groups,
-            # 다른 날에 갈 사람에게 "지금 영업 중"은 필요 없다
-            "show_open_only": visit != "다른 날",
-        },
+        "choices": choices,
+        "visit": as_visit(day),  # 사용자가 글로 말한 날이면 카드의 달력도 따라간다
     }
 
 
@@ -564,10 +606,10 @@ def one_group_notice(state: dict) -> str | None:
 
 @tool
 def ask_group(
-    runtime: ToolRuntime, visit: Literal["오늘", "다른 날"] = "오늘"
+    runtime: ToolRuntime, visit_date: date | None = None
 ) -> Command:
     """리뷰 많은 인기 가게와 리뷰 적은 숨은 가게 중 어느 쪽이 좋은지 버튼으로 묻는다.
-    visit은 사용자가 오늘이 아닌 날을 말했을 때만 "다른 날"로 넣는다."""
+    visit_date는 사용자가 이번에 글로 가는 날을 말했을 때만 YYYY-MM-DD로 넣는다."""
     state = runtime.state
     found = last_found(state)
 
@@ -580,21 +622,23 @@ def ask_group(
         return reply(f"거절: {', '.join(empty)} 가게가 없어 고를 것이 없다. 묻지 말고 다음 순서로 가라.")
 
     # 여기서 멈춘다. 버튼을 누르면 dict, 글로 답하면 글자가 돌아온다
-    answer = interrupt(group_question(found, state["radius"], visit))
-    current = situation(state["pin"], state["radius"])
+    if visit_date and visit_date < japan_now().date():
+        return reply(f"거절: {visit_date}은 지난 날짜다. 날짜를 확인해 다시 물어라.")
+    day = visit_date or visit_day(state.get("visit"))
+    answer = interrupt(group_question(found, state["radius"], day))
+    current = situation(state["pin"], state["radius"], as_visit(day))
     if isinstance(answer, str):
-        return reply(f"사용자가 버튼 대신 글로 답했다: {answer}{current}")
+        return reply(f"사용자가 버튼 대신 글로 답했다: {answer}{current}", visit=as_visit(day))
 
-    now = japan_now()
     numbers = [
         p["no"] for p in found
         if answer["group"] in (p["group"], "전체")
-        and (not answer["open_only"] or open_status(p["hours"], now) == "영업 중")
+        and (not answer["open_only"] or is_open(p, day))
     ]
     picked = "인기든 숨은이든 상관없음" if answer["group"] == "전체" else f"{answer['group']} 가게"
     if answer["open_only"]:
-        picked += ", 지금 영업 중인 곳만"
-    return reply(group_picked(picked, numbers) + current, allowed=numbers, pool=numbers)
+        picked += f", {open_label(day)}"
+    return reply(group_picked(picked, numbers) + current, allowed=numbers, pool=numbers, visit=as_visit(day))
 
 
 def group_picked(picked: str, numbers: list[int]) -> str:
@@ -754,7 +798,7 @@ def ask_narrow(question: str, options: list[NarrowOption], runtime: ToolRuntime)
     answer = interrupt({
         "question": "\n".join(filter(None, lines)), "choices": show_options(choices, more=False),
     })
-    current = situation(state["pin"], state["radius"])
+    current = situation(state["pin"], state["radius"], state.get("visit"))
     if isinstance(answer, str):
         return reply(
             f"좁히는 질문의 답: 사용자가 버튼 대신 글로 답했다: {answer}\n"
@@ -809,7 +853,7 @@ def write_cards(
 ) -> Command:
     """비교할 가게 4곳까지의 카드를 쓰고, question이 있으면 카드와 함께 사용자에게 묻는다.
     question은 "어떤 맛이 더 끌리세요?"처럼 취향을 묻는 짧은 한 문장이다.
-    visit_date는 오늘이 아닌 날에 갈 때만 YYYY-MM-DD로 넣는다.
+    visit_date는 사용자가 이번에 글로 가는 날을 말했을 때만 YYYY-MM-DD로 넣는다.
     taste는 사용자가 맛이나 분위기 같은 취향을 이미 말했을 때만, 그 말을 그대로 옮긴다."""
     by_no = {place["no"]: place for place in runtime.state["candidates"]}
     unknown = [card.no for card in cards if card.no not in by_no]
@@ -877,26 +921,26 @@ def write_cards(
         cards = fitting or cards
         # 고를 가게가 하나뿐이면 답변을 추천 모양으로 맞춘다. 이미 본 가게는 다시 추천하지 않는다
         lone = cards[0].no if len(fitting) == 1 and cards[0].no not in carded(runtime.state) else None
-        day = str(visit_date) if visit_date else None
-        update = {"cards": {
-            str(card.no): {**card.model_dump(), "visit_date": day} for card in cards
-        }, "lone": lone}
-        day_of_visit = visit_date or japan_now().date()
+        day = visit_date or visit_day(runtime.state.get("visit"))
+        update = {
+            "cards": {str(card.no): card.model_dump() for card in cards},
+            "lone": lone, "visit": as_visit(day),
+        }
         if option:
             # 좁혀서 본 뒤에는 취향을 또 묻지 않고, 아직 안 본 선택지를 권한다
             rest = left_options(options, {*numbers, *map(int, done)})
             closing = "마음에 드는 곳이 있으세요?" + (" 다른 선택지도 볼 수 있어요." if rest else "")
             notices = [f"{option['label']} {len(cards)}곳이에요.", *notices]
             update["ask"] = {
-                "question": compare_question(closing, cards, by_no, notices, day_of_visit),
+                "question": compare_question(closing, cards, by_no, notices, day),
                 "choices": show_options(rest, more=True),
                 # 먼저 본 선택지의 카드가 있으면 화면 번호를 이어서 붙인다
                 "adds": any(str(place["no"]) in done for place in last_found(runtime.state)),
             }
         elif question and len(cards) > 1:
-            update["ask"] = compare_question(question, cards, by_no, notices, day_of_visit)
+            update["ask"] = compare_question(question, cards, by_no, notices, day)
         lines = [
-            f"{card.no}번: {hours_info(by_no[card.no], visit_date)}" for card in cards
+            f"{card.no}번: {hours_info(by_no[card.no], day)}" for card in cards
         ]
         result = "카드 저장\n" + "\n".join(lines) + note
 
@@ -915,7 +959,7 @@ def ask_user(question: str, runtime: ToolRuntime) -> str:
     if missing:
         return f"거절: {missing}번은 카드가 없다. write_cards로 먼저 쓰고 다시 물어라."
     answer = interrupt(question)
-    return f"사용자의 답: {answer}{situation(runtime.state['pin'], runtime.state['radius'])}"
+    return f"사용자의 답: {answer}{situation(runtime.state['pin'], runtime.state['radius'], runtime.state.get('visit'))}"
 
 
 tools = [move_pin, search_restaurants, ask_group, ask_narrow, write_cards, ask_user]
@@ -987,7 +1031,7 @@ def agent(state: State):
 def ask_taste(state: State):
     """카드와 함께 비교 질문을 하고 멈춘다. AI를 다시 부르지 않아 그만큼 빠르다."""
     answer = interrupt(state["ask"])
-    current = situation(state["pin"], state["radius"])
+    current = situation(state["pin"], state["radius"], state.get("visit"))
     if isinstance(answer, dict) and answer.get("group"):  # 아직 안 본 그룹을 눌렀다
         text = group_picked(f"{answer['group']} 가게", state["allowed"])
         return {"ask": None, "messages": [HumanMessage(text + current)]}
@@ -1185,19 +1229,18 @@ def fits_question(choice: dict | None, choices: dict | None) -> bool:
     return choice.get("option") in ids
 
 
-def make_card(place: dict, text: dict | None, user_radius: int) -> dict:
+def make_card(place: dict, text: dict | None, user_radius: int, visit: str | None = None) -> dict:
     """코드가 가진 숫자와 AI가 쓴 글을 합쳐 화면용 카드를 만든다."""
     keys = [
         "id", "name", "rating", "reviews", "price", "distance_m",
         "lat", "lng", "url", "reviews_url", "site",
     ]
     text = text or {}
-    day = text.get("visit_date")
     return {
         **{key: place[key] for key in keys},
         "kind": place_kind(place["rating"], place["reviews"]),
         "outside_radius": place["distance_m"] > user_radius,
-        **hours_info(place, date.fromisoformat(day) if day else None),
+        **hours_info(place, visit_day(visit)),
         "menus": pick_menus(text.get("menus", []), place["description"]),
         **{key: clean_lines(text.get(key, []), place["description"])
            for key in ("features", "pros", "cons")},
@@ -1242,7 +1285,10 @@ def chat(
     if not waiting and (asked := state.values.get("follow_up")):
         message = f"{message}\n\n직전에 덧붙인 질문: {asked}"
 
+    # 글로 말한 날은 다음 말까지 이어진다. 그사이 지났으면 오늘로 바꾼다
+    visit = as_visit(visit_day(state.values.get("visit")))
     location = {
+        "visit": visit,
         "pin": pin, "radius": radius, "searches": 0, "allowed": None,
         "moves": 0, "moved_to": None, "shown": shown,
         "lone": None, "said": None, "adds": is_other,
@@ -1260,7 +1306,7 @@ def chat(
             option = state.values["options"][choice["option"] - 1]
             message, location["allowed"] = option_picked(option), option["numbers"]
         result = graph.invoke(
-            {"messages": [HumanMessage(message + situation(pin, radius))], **location}, config
+            {"messages": [HumanMessage(message + situation(pin, radius, visit))], **location}, config
         )
 
     after = graph.get_state(config)
@@ -1283,7 +1329,7 @@ def chat(
     # 가게를 찾은 뒤 핀을 옮겼을 수 있으므로 거리는 지금 핀에서 다시 잰다
     here = {no: {**by_no[no], "distance_m": distance_m(result["pin"], by_no[no])} for no in order}
     places = [
-        {**make_card(here[no], cards.get(str(no)), radius), "number": numbers[no]}
+        {**make_card(here[no], cards.get(str(no)), radius, result.get("visit")), "number": numbers[no]}
         for no in order
     ]
     # 가까운 순서는 카드의 거리로 알 수 있고 AI가 자주 틀리므로 이유에서 뺀다
@@ -1306,6 +1352,8 @@ def chat(
     if not choices and result.get("follow_up"):
         text = f"{text.rstrip()}\n{result['follow_up']}"
     left = other_group(after)
+    question = after.interrupts[0].value if after.interrupts else None
+    asked_day = isinstance(question, dict) and "visit" in question
     moved_to = result.get("moved_to")
     last_search = result.get("last_search")
     return {
@@ -1314,6 +1362,8 @@ def chat(
         "moved": {**result["pin"], "name": moved_to} if moved_to else None,
         "places": places,
         "choices": choices,
+        # 카드의 영업시간이 어느 날의 것인지. 글로 날을 말했으면 카드의 달력이 따라간다
+        "visit": question["visit"] if asked_day else result.get("visit"),
         # 아직 안 본 그룹. 없으면 None
         "other_group": left and {key: left[key] for key in ("group", "label", "count")},
         # 지금 찾은 가게 중에서 한 곳을 정했는지
@@ -1327,3 +1377,11 @@ def chat(
         # 화면의 채팅 이름에 쓴다
         "food": food_name(last_search["topic"]) if last_search else None,
     }
+
+
+def hours_on(thread_id: str, day: str | None) -> dict | None:
+    """카드의 달력에서 고른 날로 이미 찾은 가게의 영업시간만 계산한다. 구글과 AI를 부르지 않는다."""
+    state = graph.get_state({"configurable": {"thread_id": thread_id}})
+    if not state.values:
+        return None
+    return {p["id"]: hours_info(p, visit_day(day)) for p in state.values.get("candidates", [])}

@@ -1,5 +1,6 @@
 import logging
 import os
+from datetime import date
 from typing import Annotated, Literal
 
 import httpx
@@ -8,7 +9,7 @@ from fastapi import FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StringConstraints
 
-from agent import chat
+from agent import chat, hours_on
 
 load_dotenv()
 API_KEY = os.environ["GOOGLE_MAPS_API_KEY"]
@@ -63,6 +64,19 @@ def chat_api(request: ChatRequest):
     except Exception:
         logging.exception("agent 실행 실패")
         raise HTTPException(status_code=503, detail="AI 응답에 실패했습니다.")
+
+
+class HoursRequest(BaseModel):
+    thread_id: str = Field(min_length=1, max_length=100)
+    day: date | None = None  # 오늘이면 없다
+
+
+@app.post("/hours")
+def hours_api(request: HoursRequest):
+    result = hours_on(request.thread_id, str(request.day) if request.day else None)
+    if result is None:
+        raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
+    return result
 
 
 @app.get("/search")

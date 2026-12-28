@@ -2,6 +2,7 @@
 import json
 import re
 import uuid
+from datetime import date
 from pathlib import Path
 
 from langchain_core.messages import AIMessage, HumanMessage
@@ -109,6 +110,17 @@ class DemoLLM:
                 return base
         return (no - 1) % len(self.QUESTIONS) + 1
 
+    def said_day(self, messages) -> dict:
+        """마지막에 "1월 2일"이라고 말했으면 그날로 묻는다."""
+        human = [m.text.split("[현재 상황]")[0] for m in messages if isinstance(m, HumanMessage)]
+        found = re.search(r"(\d+)월 (\d+)일", human[-1])
+        if not found:
+            return {}
+        month, day = int(found[1]), int(found[2])
+        today = date.today()
+        year = today.year + ((month, day) < (today.month, today.day))
+        return {"visit_date": str(date(year, month, day))}
+
     def sushi(self, messages) -> dict:
         """검색 결과의 no로 초밥 가게의 이름과 설명을 찾는다."""
         text = "\n".join(m.text for m in messages if m.type == "tool")
@@ -179,7 +191,7 @@ class DemoLLM:
             return call("search_restaurants", food="油そば", radius_m=radius)
         if "새 후보" in last.text:
             one_group = "인기 가게 0곳" in last.text or "숨은 가게 0곳" in last.text
-            return AIMessage("이 근처에는 한쪽 가게뿐이에요.") if one_group else call("ask_group")
+            return AIMessage("이 근처에는 한쪽 가게뿐이에요.") if one_group else call("ask_group", **self.said_day(messages))
 
         # 사용자가 버튼으로 고른 후보 번호. 글로 답했으면 세 곳 모두 쓴다
         numbers = [1, 2, 3]
