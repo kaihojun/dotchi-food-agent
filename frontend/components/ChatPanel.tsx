@@ -10,7 +10,15 @@ import { useSaved, type SavedPlace } from "@/lib/saved";
 
 export type Pin = { lat: number; lng: number };
 
-export type Place = Pin & {
+/** 가는 날의 영업시간. 코드가 계산하므로 날을 바꾸면 이것만 새로 받는다 */
+export type Hours = {
+  hours: string;
+  status: string | null; // 영업 중, 영업 종료 등. 모르거나 오늘이 아니면 null
+  special_days: string[]; // 7일 안에 평소와 다르게 영업하는 날
+  closed: boolean; // 가는 날 쉬는지
+};
+
+export type Place = Pin & Hours & {
   id: string;
   number: number; // 화면 번호. 답변이 바뀌어도 같은 가게는 같은 번호를 쓴다
   name: string;
@@ -22,9 +30,6 @@ export type Place = Pin & {
   outside_radius: boolean; // 사용자가 고른 반경 밖인지
   url: string;
   reviews_url: string;
-  hours: string;
-  status: string | null; // 영업 중, 영업 종료 등. 모르거나 오늘이 아니면 null
-  special_days: string[]; // 7일 안에 평소와 다르게 영업하는 날
   site: { url: string; label: string } | null; // 홈페이지, 타베로그 등
   menus: string[]; // 가게 설명에 적힌 메뉴만
   // 아래 세 개는 AI가 쓴 글
@@ -37,11 +42,14 @@ export type Group = {
   group: "인기" | "숨은";
   label: string;
   count: number;
-  open_count: number; // 지금 영업 중인 가게 수
+  open_count: number; // 오늘이면 지금 영업 중인 가게, 다른 날이면 그날 여는 가게의 수
 };
 
 /** 첫 질문의 버튼 */
-export type GroupChoices = { groups: Group[]; show_open_only: boolean };
+export type GroupChoices = {
+  groups: Group[];
+  open_label: string; // "지금 영업 중인 곳만"이나 "1월 2일(토)에 여는 곳만"
+};
 
 /** 좁히는 질문의 버튼. more는 카드를 본 뒤 아직 안 본 선택지를 보여줄 때다 */
 export type NarrowChoices = {

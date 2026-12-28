@@ -12,6 +12,7 @@ import CardSlider from "@/components/CardSlider";
 import type {
   Choice,
   Choices,
+  Hours,
   OtherGroup,
   Pin,
   Place,
@@ -24,9 +25,11 @@ import PlaceCard from "@/components/PlaceCard";
 import QuickReplies from "@/components/QuickReplies";
 import ReplyText from "@/components/ReplyText";
 import StaleNotice from "@/components/StaleNotice";
+import { VisitContext } from "@/components/VisitPicker";
 import Waiting from "@/components/Waiting";
 import { sameBasis, type Basis, type Searched } from "@/lib/basis";
 import type { Chat } from "@/lib/chats";
+import type { Visit } from "@/lib/visit";
 import {
   OTHER_PLACE,
   otherGroupReply,
@@ -130,6 +133,11 @@ export default function Conversation({
   // 가게를 찾은 뒤 핀이나 반경이 바뀌었는지
   const isStale = chat.basis !== null && !sameBasis(chat.basis, { pin, radius });
   const threadId = useRef(""); // 서버가 대화를 구분하는 번호
+  // 카드의 영업시간이 어느 날의 것인지. 답을 기다리는 동안 바뀔 수 있어 ref에도 둔다
+  const [visit, setVisit] = useState<Visit>(null);
+  const visitRef = useRef<Visit>(null);
+  const saidVisit = useRef<Visit>(null); // 사용자가 글로 말해서 AI가 아는 날
+  const [hoursFailed, setHoursFailed] = useState(false);
   const map = useMap();
   const [messages, setMessages] = useState<Message[]>([WELCOME]);
   const [input, setInput] = useState("");
@@ -140,13 +148,16 @@ export default function Conversation({
   const lastRound = messages.findLast((message) => message.round)?.round ?? [];
 
   // 카드가 있거나 카드 자리를 보여줄 때는 그 위쪽부터, 나머지는 맨 아래가 보이게 한다
+  // 가는 날을 바꿔 영업시간만 고칠 때는 보던 자리에 그대로 둔다
+  const messageCount = messages.length;
+  const endsWithCards = Boolean(messages.at(-1)?.places?.length);
   useEffect(() => {
-    if (messages.at(-1)?.places?.length || (loading && waitingCards)) {
+    if (endsWithCards || (loading && waitingCards)) {
       lastRef.current?.scrollIntoView({ block: "start" });
     } else {
       endRef.current?.scrollIntoView({ block: "nearest" });
     }
-  }, [messages, loading, waitingCards]);
+  }, [messageCount, endsWithCards, loading, waitingCards]);
 
   // 추천이나 선택한 가게, 하나만 나온 가게도 지도가 따라간다. 여러 곳이면 CardSlider가 알린다
   const viewMain = useEffectEvent(() => {
@@ -158,7 +169,40 @@ export default function Conversation({
       : last.places.length === 1 && last.places[0];
     if (place) onViewPlace(id, place, last.round ?? []);
   });
-  useEffect(() => viewMain(), [messages]);
+  useEffect(() => viewMain(), [messageCount]);
+
+  /** 카드의 달력에서 날을 고르면 나온 카드를 모두 그날의 영업시간으로 바꾼다. AI를 부르지 않아 요금이 들지 않는다. */
+  async function showHours(day: Visit) {
+    const previous = visitRef.current;
+    visitRef.current = day;
+    setVisit(day);
+    setHoursFailed(false);
+    try {
+      const response = await fetch(`${API_URL}/hours`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ thread_id: threadId.current, day }),
+      });
+      if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
+      const hours: Record<string, Hours> = await response.json();
+      if (visitRef.current !== day) return; // 그사이 다른 날을 골랐다
+      setMessages((current) =>
+        current.map((message) => ({
+          ...message,
+          places: message.places?.map((place) => ({
+            ...place,
+            ...hours[place.id],
+          })),
+        })),
+      );
+    } catch {
+      if (visitRef.current !== day) return;
+      // 카드와 달력의 날이 어긋나지 않게 되돌린다
+      visitRef.current = previous;
+      setVisit(previous);
+      setHoursFailed(true);
+    }
+  }
 
   function addMessage(message: Message) {
     setMessages((previous) => [...previous, message]);
@@ -220,6 +264,7 @@ export default function Conversation({
       { role: "user", text },
     ]);
     setWaitingCards(leadsToCards(choices, choice));
+    setHoursFailed(false);
     onLoading(true);
     onStart(id);
 
@@ -249,6 +294,7 @@ export default function Conversation({
         moved: (Pin & { name: string }) | null;
         searched: Searched | null;
         reach: number | null;
+        visit: Visit; // 카드의 영업시간이 어느 날의 것인지
         food: string | null; // 찾은 음식의 한국어 이름
       } = await response.json();
       const origin = data.moved
@@ -304,6 +350,12 @@ export default function Conversation({
         basis,
       });
       onSearched(id, basis, data.food);
+      // 글로 "1월 2일에 갈 거야"라고 말했으면 달력도 그날로, 아니면 새 카드를 달력의 날로 맞춘다
+      const isNewDay = data.visit !== saidVisit.current;
+      saidVisit.current = data.visit;
+      if (data.visit !== visitRef.current) {
+        showHours(isNewDay ? data.visit : visitRef.current);
+      }
       if (data.moved) {
         onMoved(id, origin, data.moved.name);
         map?.panTo(origin);
@@ -336,6 +388,7 @@ export default function Conversation({
       <div
         className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-4"
       >
+        <VisitContext value={{ visit, onChange: showHours }}>
         {messages.map((message, index) => {
           const isLast = index === messages.length - 1;
           const decision = readShown(message);
@@ -458,6 +511,7 @@ export default function Conversation({
             </div>
           );
         })}
+        </VisitContext>
         {messages.length === 1 && (
           <div className="flex flex-col gap-2">
             {/* 휴대폰은 대화창이 짧아서 음식 버튼이 바로 보이도록 이름 소개를 뺀다 */}
@@ -480,6 +534,11 @@ export default function Conversation({
         <div ref={endRef} />
       </div>
 
+      {hoursFailed && (
+        <p role="alert" className="border-t border-line bg-yuzu px-4 py-2 text-sm text-amber-900">
+          영업시간을 가져오지 못했어요. 날짜를 다시 골라 주세요.
+        </p>
+      )}
       {isStale && !loading && (
         <StaleNotice
           pinName={pinName}

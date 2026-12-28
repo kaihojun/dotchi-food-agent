@@ -1,4 +1,5 @@
 import type { Pin, Place } from "@/components/ChatPanel";
+import VisitPicker from "@/components/VisitPicker";
 import { directionsUrl } from "@/lib/directions";
 import { MAX_SAVED, removePlace, savePlace, useSaved } from "@/lib/saved";
 
@@ -143,12 +144,20 @@ export default function PlaceCard({
               {place.status} ·{" "}
             </span>
           )}
-          {place.hours === "정보 없음" ? "영업시간 정보 없음" : place.hours}
+          <span className={place.closed ? "font-bold text-shu-dark" : ""}>
+            {place.hours === "정보 없음" ? "영업시간 정보 없음" : place.hours}
+          </span>
         </p>
+        {/* 영업시간을 모르는 가게는 다른 날도 알 수 없다 */}
+        {place.hours !== "정보 없음" && (
+          <div className="mt-2">
+            <VisitPicker />
+          </div>
+        )}
         {place.special_days.length > 0 && (
           <ul
             aria-label="평소와 다르게 영업하는 날"
-            className="mt-1.5 rounded-lg bg-yuzu px-3 py-2 text-xs leading-5 text-amber-900"
+            className="mt-2 rounded-lg bg-yuzu px-3 py-2 text-xs leading-5 text-amber-900"
           >
             {place.special_days.map((day) => (
               <li key={day}>{day}</li>

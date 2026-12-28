@@ -24,24 +24,22 @@ export default function GroupChoice({ choices, onChoose }: Props) {
   return (
     <div className="flex flex-col gap-2 text-sm">
       {/* 켜면 버튼의 수가 바뀌므로 버튼보다 먼저 보이게 한다 */}
-      {choices.show_open_only && (
-        <label className="flex items-start gap-2">
-          <input
-            type="checkbox"
-            checked={openOnly}
-            onChange={(event) => setOpenOnly(event.target.checked)}
-            className="mt-1 accent-shu"
-          />
-          <span>
-            지금 영업 중인 곳만 보기 ({openCounts})
-            {openOnly && (
-              <span className="block text-muted">
-                영업시간을 알 수 없는 가게도 빠져요.
-              </span>
-            )}
-          </span>
-        </label>
-      )}
+      <label className="flex items-start gap-2">
+        <input
+          type="checkbox"
+          checked={openOnly}
+          onChange={(event) => setOpenOnly(event.target.checked)}
+          className="mt-1 accent-shu"
+        />
+        <span>
+          {choices.open_label} 보기 ({openCounts})
+          {openOnly && (
+            <span className="block text-muted">
+              영업시간을 알 수 없는 가게도 빠져요.
+            </span>
+          )}
+        </span>
+      </label>
       {[...choices.groups, total].map((group) => {
         const count = openOnly ? group.open_count : group.count;
         return (
@@ -50,7 +48,7 @@ export default function GroupChoice({ choices, onChoose }: Props) {
             disabled={count === 0}
             onClick={() =>
               onChoose(
-                openOnly ? `${group.label}, 지금 영업 중인 곳만` : group.label,
+                openOnly ? `${group.label}, ${choices.open_label}` : group.label,
                 { group: group.group, open_only: openOnly },
               )
             }

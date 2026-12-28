@@ -25,19 +25,21 @@ export default function CardSlider({
   const listRef = useRef<HTMLUListElement>(null);
   const [index, setIndex] = useState(0);
   const count = places.length;
+  // 가는 날을 바꾸면 같은 가게의 영업시간만 바뀐다. 그때는 카드를 넘기거나 지도를 옮기지 않는다
+  const ids = places.map((place) => place.id).join(" ");
 
   // 카드가 멈춘 뒤에 알린다. 빠르게 지나친 가게의 정보까지 구글에 요청하지 않기 위해서다
   const reportView = useEffectEvent(() => onView(places[index]));
   useEffect(() => {
     const timer = setTimeout(() => reportView(), SETTLE_MS);
     return () => clearTimeout(timer);
-  }, [index, places]);
+  }, [index, ids]);
 
   // 지도의 번호를 눌러 가게를 고르면 그 카드로 넘긴다
   useEffect(() => {
-    const target = places.findIndex((place) => place.id === selectedId);
+    const target = ids.split(" ").indexOf(selectedId ?? "");
     if (target >= 0) showCard(listRef.current, target);
-  }, [selectedId, places]);
+  }, [selectedId, ids]);
 
   function handleScroll() {
     const list = listRef.current;
