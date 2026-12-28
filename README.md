@@ -119,7 +119,7 @@ AI의 답은 매번 달라서 눈으로 몇 번 보는 것만으로는 좋아졌
 | 서버 | Python 3.13, FastAPI |
 | 화면 | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | 지도와 가게 | Google Maps Platform |
-| 시험 | unittest 153개, 가짜 구글·가짜 AI 서버, 평가표 |
+| 시험 | unittest 155개, 가짜 구글·가짜 AI 서버, 평가표 |
 
 ```
 agent.py       AI의 규칙, 도구, 대화 흐름, 답변 검사
