@@ -22,6 +22,7 @@ export default function PlaceSearch({ onSelect }: Props) {
       includedRegionCodes: ["jp"],
       requestedLanguage: "ko",
     });
+    search.placeholder = "역이나 장소 이름 검색";
     search.style.width = "100%";
     search.style.colorScheme = "light";
 
@@ -57,5 +58,5 @@ export default function PlaceSearch({ onSelect }: Props) {
     };
   }, [map, placesLibrary, onSelect]);
 
-  return <div ref={boxRef} className="w-full rounded bg-white shadow" />;
+  return <div ref={boxRef} className="w-full rounded bg-paper shadow" />;
 }
