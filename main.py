@@ -1,5 +1,6 @@
 import logging
 import os
+from typing import Literal
 
 import httpx
 from dotenv import load_dotenv
@@ -27,11 +28,19 @@ class Pin(BaseModel):
     lng: float
 
 
+class Choice(BaseModel):
+    """첫 질문에서 누른 버튼"""
+
+    group: Literal["인기", "숨은"]
+    open_only: bool = False
+
+
 class ChatRequest(BaseModel):
     thread_id: str
     message: str
     pin: Pin
     radius: int = Field(gt=0, le=2000)
+    choice: Choice | None = None
 
 
 @app.post("/chat")
@@ -42,6 +51,7 @@ def chat_api(request: ChatRequest):
             request.message,
             request.pin.model_dump(),
             request.radius,
+            request.choice.model_dump() if request.choice else None,
         )
     except Exception:
         logging.exception("agent 실행 실패")

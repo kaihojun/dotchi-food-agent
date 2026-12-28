@@ -1,5 +1,6 @@
 """구글과 Claude를 부르지 않고 시험하기 위한 가짜 응답."""
 import json
+import re
 import uuid
 from pathlib import Path
 
@@ -26,7 +27,7 @@ CARDS = [
 ]
 
 
-def fake_places(food: str, pin: dict, radius_m: int) -> list[dict]:
+def fake_places(*args) -> list[dict]:
     return parse_places(json.loads(SAMPLE.read_text(encoding="utf-8")))
 
 
@@ -48,22 +49,30 @@ class ScriptedLLM:
 
 
 class DemoLLM:
-    """화면 확인용 가짜 AI. 검색 → 카드 → 질문 → 추천 순서로 움직인다."""
+    """화면 확인용 가짜 AI. 검색 → 그룹 질문 → 카드 → 취향 질문 → 추천 순서로 움직인다."""
+
+    QUESTIONS = {
+        1: "가짜 아부라소바 본점 [1]은 토핑이 다양해요.",
+        2: "가짜 골목 소바 [2]는 바로 들어갈 수 있어요.",
+        3: "가짜 새내기 멘 [3]은 맵기를 고를 수 있어요.",
+    }
 
     def invoke(self, messages):
         last = messages[-1]
         if isinstance(last, HumanMessage):
             return call("search_restaurants", food="油そば", radius_m=500)
-        if last.name == "search_restaurants" or "새 후보" in last.text:
-            return call("write_cards", cards=CARDS)
-        if "카드 저장" in last.text:
-            return call(
-                "ask_user",
-                question="가짜 아부라소바 본점 [1]은 토핑이 다양하고, 가짜 골목 소바 [2]는 "
-                "바로 들어갈 수 있고, 가짜 새내기 멘 [3]은 맵기를 고를 수 있어요.\n"
-                "어느 쪽이 좋으세요?",
-            )
-        return AIMessage(
-            "가짜 골목 소바 [2]를 추천해요. 바로 입장할 수 있어요.\n"
-            "다른 후보는 가짜 아부라소바 본점 [1]이에요."
-        )
+        if "새 후보" in last.text:
+            return call("ask_group")
+
+        # 사용자가 버튼으로 고른 후보 번호. 글로 답했으면 세 곳 모두 쓴다
+        numbers = [1, 2, 3]
+        for message in messages:
+            if picked := re.search(r"비교할 수 있는 후보: \[(.*)\]", message.text):
+                numbers = [int(n) for n in re.findall(r"\d+", picked[1])]
+
+        if last.text.startswith("사용자가"):
+            return call("write_cards", cards=[c for c in CARDS if c["no"] in numbers])
+        if "카드 저장" in last.text and len(numbers) > 1:
+            lines = [self.QUESTIONS[no] for no in numbers]
+            return call("ask_user", question="\n".join(lines + ["어느 쪽이 좋으세요?"]))
+        return AIMessage("\n".join(["추천해요.", *(self.QUESTIONS[no] for no in numbers[:2])]))

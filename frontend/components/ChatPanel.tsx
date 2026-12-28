@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
+import GroupChoice from "@/components/GroupChoice";
 import PlaceCard from "@/components/PlaceCard";
 
 const API_URL = "http://127.0.0.1:8000";
@@ -27,11 +28,27 @@ export type Place = Pin & {
   cons: string[];
 };
 
+export type Group = {
+  group: "인기" | "숨은";
+  label: string;
+  count: number;
+  open_count: number; // 지금 영업 중인 가게 수
+};
+
+export type Choices = {
+  groups: Group[];
+  show_open_only: boolean;
+  open_only: boolean;
+};
+
+export type Choice = { group: Group["group"]; open_only: boolean };
+
 type Message = {
   role: "user" | "dotchi";
   text: string;
   places?: Place[];
   origin?: Pin; // 이 답변의 거리를 잰 위치
+  choices?: Choices | null; // 첫 질문의 버튼
 };
 
 type Props = {
@@ -64,15 +81,21 @@ export default function ChatPanel({
     setMessages((previous) => [...previous, message]);
   }
 
-  async function handleSubmit(event: FormEvent<HTMLFormElement>) {
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const text = input.trim();
     if (!text || loading) return;
+    setInput("");
+    send(text);
+  }
 
+  async function send(text: string, choice?: Choice) {
     if (!threadId.current) threadId.current = crypto.randomUUID();
 
+    // 실패하면 버튼을 다시 보여주기 위해 기억해 둔다
+    const choices = messages.at(-1)?.choices;
+
     addMessage({ role: "user", text });
-    setInput("");
     setLoading(true);
 
     try {
@@ -84,22 +107,26 @@ export default function ChatPanel({
           message: text,
           pin,
           radius,
+          choice,
         }),
       });
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
-      const data: { reply: string; places: Place[] } = await response.json();
+      const data: { reply: string; places: Place[]; choices: Choices | null } =
+        await response.json();
       addMessage({
         role: "dotchi",
         text: data.reply,
         places: data.places,
         origin: pin,
+        choices: data.choices,
       });
       onPlaces(data.places);
     } catch {
       addMessage({
         role: "dotchi",
         text: "답변을 가져오지 못했어요. 잠시 후 다시 보내주세요.",
+        choices,
       });
     } finally {
       setLoading(false);
@@ -131,6 +158,10 @@ export default function ChatPanel({
             >
               {message.text}
             </p>
+            {/* 지난 질문의 버튼은 숨긴다 */}
+            {message.choices && index === messages.length - 1 && (
+              <GroupChoice choices={message.choices} onChoose={send} />
+            )}
           </div>
         ))}
         {loading && (

@@ -8,7 +8,7 @@ from langchain_core.messages import AIMessage
 
 import agent
 from places import find_price
-from tests.fake import CARDS, DemoLLM, ScriptedLLM, call, fake_places
+from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
 PIN = {"lat": 35.6896, "lng": 139.7006}
 
@@ -67,7 +67,11 @@ class ChatTest(unittest.TestCase):
         return agent.chat(self.thread, message, PIN, 500)
 
     def test_질문할_때_카드가_함께_온다(self):
-        self.use(DemoLLM())
+        self.use(ScriptedLLM(
+            search(),
+            call("write_cards", cards=CARDS),
+            call("ask_user", question="가게A [1], 가게B [2], 가게C [3] 중 어디요?"),
+        ))
         result = self.send("아부라소바 먹고 싶어")
         first, second, third = result["places"]
 
@@ -112,7 +116,12 @@ class ChatTest(unittest.TestCase):
         self.assertIn("지난 날짜", llm.received[2][-1].text)
 
     def test_답하면_추천한_순서로_카드가_온다(self):
-        self.use(DemoLLM())
+        self.use(ScriptedLLM(
+            search(),
+            call("write_cards", cards=CARDS),
+            call("ask_user", question="가게A [1]과 가게B [2] 중 어디요?"),
+            AIMessage("가게B [2]를 추천해요. 다른 후보는 가게A [1]이에요."),
+        ))
         self.send("아부라소바 먹고 싶어")
         result = self.send("바로 들어가는 곳")
         self.assertEqual(

@@ -2,7 +2,7 @@ import math
 import operator
 import re
 from datetime import date, datetime, timedelta, timezone
-from typing import Annotated
+from typing import Annotated, Literal
 
 from dotenv import load_dotenv
 from langchain_anthropic import ChatAnthropic
@@ -24,6 +24,7 @@ MAX_SEARCHES = 3  # 메시지 하나에 허용하는 구글 검색 횟수
 MIN_RATING = 4.0
 MIN_PER_GROUP = 2  # 그룹마다 이만큼 모이면 충분하다고 본다
 GROUP_LIMITS = {"인기": 10, "숨은": 5}  # 그룹별 최대 후보 수
+GROUP_LABELS = {"인기": "리뷰 많은 인기 가게", "숨은": "리뷰 적은 숨은 가게"}
 POPULAR_REVIEWS = 300  # 임시 값
 FEW_REVIEWS = 10  # 임시 값
 NO_INFO = "정보 없음"
@@ -34,9 +35,12 @@ RULES = """너는 일본 맛집 추천 agent다.
 1. 사용자는 지도에 핀을 찍어 위치를 정했다. 지역은 묻지 않는다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
 3. 판정이 "충분"이면 더 검색하지 않는다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 없다고 말한다.
-4. 비교할 후보 2~3곳을 골라 write_cards로 가게 카드를 쓴다. 후보가 1곳뿐이면 1곳만 쓴다.
-5. 후보가 2곳 이상이면 카드를 쓴 가게들의 차이로 ask_user를 불러 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
-6. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
+4. 검색이 끝나면 ask_group으로 인기 가게와 숨은 가게 중 어느 쪽이 좋은지 묻는다. 이때 가게 이름이나 카드를 먼저 보여주지 않는다. 다음 경우에는 묻지 않고 5번으로 간다.
+   - 사용자가 유명한 곳이나 숨은 곳을 원한다고 이미 말했다.
+   - 한 그룹에만 가게가 있다. 이때는 다음에 쓰는 글에서 "이 근처에는 인기 가게만 있어요"처럼 알린다.
+5. 고른 그룹에서 특징이 서로 다른 2~3곳을 골라 write_cards로 가게 카드를 쓴다. 후보가 1곳뿐이면 1곳만 쓴다.
+6. 카드가 2곳 이상이면 카드를 쓴 가게들의 차이로 ask_user를 불러 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
+7. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
 
 [부족할 때]
 검색 결과의 "고를 수 있는 행동" 중에서 사용자의 말과 찾은 가게를 보고 고른다.
@@ -47,7 +51,7 @@ RULES = """너는 일본 맛집 추천 agent다.
 [두 그룹]
 - 인기 가게는 별점 4.0 이상에 리뷰 300개 이상, 숨은 가게는 별점 4.0 이상에 리뷰 300개 미만이다. 코드가 나눠 준다.
 - 리뷰가 적다고 나쁜 가게로 말하지 않는다.
-- 사용자가 유명한 곳이나 숨은 곳을 원한다고 말했으면 그 그룹에서 비교할 가게를 고른다.
+- 사용자가 나중에 다른 그룹도 보고 싶다고 하면, 다시 검색하지 말고 이미 찾은 그 그룹의 후보로 카드를 쓴다.
 
 [영업시간]
 - 영업시간과 영업 상태는 코드가 계산해 도구 결과에 적어 준다. 그 값을 그대로 옮기고, 여러 가게의 시간을 "11시 전후"처럼 뭉뚱그리지 않는다.
@@ -87,6 +91,8 @@ class State(MessagesState):
     pin: dict
     radius: int
     searches: int  # 이번 메시지에서 구글을 검색한 횟수
+    last_search: dict  # 마지막으로 찾은 음식(topic)과 핀
+    allowed: list | None  # 버튼으로 고른 후보 번호. 고르지 않았으면 None
 
 
 class CardText(BaseModel):
@@ -240,7 +246,75 @@ def search_restaurants(
         + judge(found + new, radius_m, MAX_SEARCHES - searches - 1),
         candidates=new,
         searches=searches + 1,
+        last_search={"topic": topic, "pin": pin},
     )
+
+
+def group_question(found: list[dict], user_radius: int, visit: str) -> dict:
+    """첫 질문과 버튼에 쓸 개수를 만든다. 숫자가 틀리지 않게 글도 코드가 쓴다."""
+    now = japan_now()
+    groups = []
+    for group, label in GROUP_LABELS.items():
+        places = [p for p in found if p["group"] == group]
+        is_open = [p for p in places if open_status(p["hours"], now) == "영업 중"]
+        groups.append({
+            "group": group, "label": label,
+            "count": len(places), "open_count": len(is_open),
+        })
+
+    lines = ["근처에 " + ", ".join(f"{g['label']} {g['count']}곳" for g in groups) + "이 있어요."]
+    outside = sum(p["distance_m"] > user_radius for p in found)
+    if outside:
+        lines.append(f"고른 반경 밖의 가게 {outside}곳도 들어 있어요.")
+    similar = sorted({p["food"] for p in found if p["food"] != p["topic"]})
+    if similar:
+        lines.append(f"비슷한 음식({', '.join(similar)})으로 찾은 가게도 들어 있어요.")
+    lines.append("어느 쪽이 좋으세요?")
+    return {
+        "question": "\n".join(lines),
+        "choices": {
+            "groups": groups,
+            # 다른 날에 갈 사람에게 "지금 영업 중"은 필요 없다
+            "show_open_only": visit != "다른 날",
+            "open_only": visit == "지금",
+        },
+    }
+
+
+@tool
+def ask_group(
+    runtime: ToolRuntime, visit: Literal["미정", "지금", "다른 날"] = "미정"
+) -> Command:
+    """리뷰 많은 인기 가게와 리뷰 적은 숨은 가게 중 어느 쪽이 좋은지 버튼으로 묻는다.
+    visit은 사용자가 지금 간다고 했으면 "지금", 오늘이 아닌 날을 말했으면 "다른 날"이다."""
+    state = runtime.state
+    last = state.get("last_search") or {}
+    found = [
+        p for p in state["candidates"]
+        if p["topic"] == last.get("topic") and p["searched_from"] == last.get("pin")
+    ]
+
+    def reply(text: str, **update) -> Command:
+        message = ToolMessage(text, tool_call_id=runtime.tool_call_id)
+        return Command(update={**update, "messages": [message]})
+
+    empty = [group for group in GROUP_LABELS if all(p["group"] != group for p in found)]
+    if empty:
+        return reply(f"거절: {', '.join(empty)} 가게가 없어 고를 것이 없다. 묻지 말고 다음 순서로 가라.")
+
+    # 여기서 멈춘다. 버튼을 누르면 dict, 글로 답하면 글자가 돌아온다
+    answer = interrupt(group_question(found, state["radius"], visit))
+    if isinstance(answer, str):
+        return reply(f"사용자가 버튼 대신 글로 답했다: {answer}")
+
+    now = japan_now()
+    numbers = [
+        p["no"] for p in found
+        if p["group"] == answer["group"]
+        and (not answer["open_only"] or open_status(p["hours"], now) == "영업 중")
+    ]
+    picked = f"{answer['group']} 가게" + (", 지금 영업 중인 곳만" if answer["open_only"] else "")
+    return reply(f"사용자가 고른 것: {picked}\n비교할 수 있는 후보: {numbers}", allowed=numbers)
 
 
 @tool
@@ -251,10 +325,17 @@ def write_cards(
     visit_date는 오늘이 아닌 날에 갈 때만 YYYY-MM-DD로 넣는다."""
     by_no = {place["no"]: place for place in runtime.state["candidates"]}
     unknown = [card.no for card in cards if card.no not in by_no]
+    allowed = runtime.state.get("allowed")
+    not_picked = [
+        card.no for card in cards if allowed is not None and card.no not in allowed
+    ]
     if unknown:
         # 하나라도 틀리면 저장하지 않고 AI가 다시 쓰게 한다
         update = {}
         result = f"거절: 검색 결과에 없는 번호 {unknown}. 번호를 확인해 전부 다시 써라."
+    elif not_picked:
+        update = {}
+        result = f"거절: {not_picked}번은 사용자가 고르지 않았다. {allowed} 안에서 골라 전부 다시 써라."
     elif visit_date and visit_date < japan_now().date():
         update = {}
         result = f"거절: {visit_date}은 지난 날짜다. 날짜를 확인해 다시 써라."
@@ -284,7 +365,7 @@ def ask_user(question: str, runtime: ToolRuntime) -> str:
     return interrupt(question)
 
 
-tools = [search_restaurants, write_cards, ask_user]
+tools = [search_restaurants, ask_group, write_cards, ask_user]
 
 
 llm = ChatAnthropic(
@@ -343,20 +424,32 @@ def make_card(place: dict, text: dict | None, user_radius: int) -> dict:
     }
 
 
-def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
+def chat(
+    thread_id: str, message: str, pin: dict, radius: int, choice: dict | None = None
+) -> dict:
+    """사용자의 말을 agent에게 전하고 화면에 보여줄 답을 돌려준다.
+    choice는 첫 질문의 버튼을 눌렀을 때만 온다."""
     config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
-    location = {"pin": pin, "radius": radius, "searches": 0}
-    waiting = graph.get_state(config).interrupts
+    location = {"pin": pin, "radius": radius, "searches": 0, "allowed": None}
+    state = graph.get_state(config)
+    waiting = state.interrupts
 
     if waiting:
-        result = graph.invoke(Command(resume=message, update=location), config)
+        # 버튼 값은 그 질문을 기다리는 중이고 핀도 그대로일 때만 쓴다
+        is_group_question = isinstance(waiting[0].value, dict)
+        same_pin = state.values["last_search"]["pin"] == pin if is_group_question else False
+        answer = choice if choice and same_pin else message
+        result = graph.invoke(Command(resume=answer, update=location), config)
     else:
         result = graph.invoke(
             {"messages": [HumanMessage(message)], **location}, config
         )
 
+    choices = None
     if "__interrupt__" in result:
         reply = result["__interrupt__"][0].value
+        if isinstance(reply, dict):
+            reply, choices = reply["question"], reply["choices"]
     else:
         reply = result["messages"][-1].text
 
@@ -370,4 +463,8 @@ def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
 
     cards = result.get("cards", {})
     places = [make_card(by_no[no], cards.get(str(no)), radius) for no in order]
-    return {"reply": re.sub(r"\s*\[(\d+)\]", to_label, reply), "places": places}
+    return {
+        "reply": re.sub(r"\s*\[(\d+)\]", to_label, reply),
+        "places": places,
+        "choices": choices,
+    }
