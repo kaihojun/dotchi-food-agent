@@ -17,8 +17,10 @@ export type Place = Pin & {
   distance_m: number;
   url: string;
   reviews_url: string;
-  // 아래 네 개는 AI가 쓴 글
   hours: string;
+  status: string | null; // 영업 중, 영업 종료 등. 모르거나 오늘이 아니면 null
+  special_days: string[]; // 7일 안에 평소와 다르게 영업하는 날
+  // 아래 세 개는 AI가 쓴 글
   features: string[];
   pros: string[];
   cons: string[];

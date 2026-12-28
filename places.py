@@ -4,6 +4,8 @@ import re
 import httpx
 from dotenv import load_dotenv
 
+from hours import parse_hours
+
 load_dotenv()
 
 URL = "https://mapstools.googleapis.com/v1:searchText"
@@ -69,6 +71,7 @@ def parse_places(data: dict) -> list[dict]:
             "rating": float(rating[1]) if rating else None,
             "reviews": int(rating[2].replace(",", "")) if rating else None,
             "price": find_price(description),
+            "hours": parse_hours(description),
             "description": re.sub(r"\s*\[\d+\]", "", description),
             "lat": place["location"]["latitude"],
             "lng": place["location"]["longitude"],

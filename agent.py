@@ -1,7 +1,7 @@
 import math
 import operator
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Annotated
 
 from dotenv import load_dotenv
@@ -14,6 +14,7 @@ from langgraph.prebuilt import ToolNode, ToolRuntime, tools_condition
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
+from hours import date_label, describe, open_status, special_days, times_on
 from places import find_places
 
 load_dotenv()
@@ -35,16 +36,14 @@ RULES = """너는 일본 맛집 추천 agent다.
 6. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
 
 [영업시간]
-- 방문 날짜를 말하지 않았으면 오늘 가는 것으로 본다.
-- 방문하는 날의 영업시간만 말한다. [Exception]에 그 날짜가 있으면 평소 시간 대신 그 시간을 말한다.
-- 방문하는 날에 쉬는 가게는 추천하지 않는다.
-- 앞으로 7일 안에 [Exception]이 있으면 "12월 31일은 밤 10시까지"처럼 짧게 덧붙인다.
-- 시간은 "오전 11시~다음 날 오전 7시"처럼 한국어로 쓴다.
+- 영업시간과 영업 상태는 코드가 계산해 도구 결과에 적어 준다. 그 값을 그대로 옮기고, 여러 가게의 시간을 "11시 전후"처럼 뭉뚱그리지 않는다.
+- 방문 날짜를 말하지 않았으면 오늘 가는 것으로 본다. 다른 날을 말했으면 write_cards의 visit_date에 그 날짜를 넣는다.
+- 영업이 끝났거나 쉬는 가게도 후보에서 빼지 않는다. 대신 상태를 알려서 사용자가 정하게 한다.
+- 추천할 때 "특별 영업일"이 있으면 가게마다 짧게 덧붙인다.
 - "연중무휴"라고 쓰지 않는다.
 
 [가게 카드]
-- 별점, 리뷰 수, 거리, 금액은 화면이 따로 보여주므로 카드에 쓰지 않는다.
-- hours는 방문하는 날의 영업시간이다. 모르면 "정보 없음"이라고 쓴다.
+- 별점, 리뷰 수, 거리, 금액, 영업시간은 화면이 따로 보여주므로 카드에 쓰지 않는다.
 - features는 특징 2~3개, pros는 장점, cons는 단점이다. 하나를 짧은 한 줄로 쓴다.
 - 가게 설명에 적힌 내용만 쓴다. 장점이나 단점이 적혀 있지 않으면 빈 목록으로 둔다.
 
@@ -78,7 +77,6 @@ class CardText(BaseModel):
     """가게 카드에서 AI가 쓰는 부분. 숫자는 코드가 채우므로 여기에 없다."""
 
     no: int = Field(description="검색 결과의 no")
-    hours: str = Field(default=NO_INFO, description="방문하는 날의 영업시간")
     features: list[str] = Field(default=[], max_length=3, description="특징")
     pros: list[str] = Field(default=[], max_length=3, description="장점")
     cons: list[str] = Field(default=[], max_length=3, description="단점")
@@ -93,6 +91,38 @@ def place_kind(rating: float | None, reviews: int | None) -> str | None:
     if rating < 4.0:
         return None
     return "검증된 인기 가게" if reviews >= POPULAR_REVIEWS else "숨은 가게 후보"
+
+
+def japan_now() -> datetime:
+    return datetime.now(JAPAN_TIME)
+
+
+def hours_info(place: dict, day: date | None = None) -> dict:
+    """그 날짜(없으면 오늘)의 영업시간을 화면과 AI가 함께 쓰는 모양으로 만든다."""
+    now = japan_now()
+    today = now.date()
+    day = day or today
+    text = describe(times_on(place["hours"], day))
+    if text and day != today:
+        text = f"{date_label(day)} {text}"
+    return {
+        "hours": text or NO_INFO,
+        # 영업 중인지는 오늘 갈 때만 뜻이 있다
+        "status": open_status(place["hours"], now) if day == today else None,
+        "special_days": special_days(place["hours"], today),
+    }
+
+
+def for_ai(place: dict) -> dict:
+    """AI가 판단에 쓰는 정보만 고른다. 주소나 좌표는 빼서 토큰을 아낀다."""
+    info = hours_info(place)
+    return {
+        **{key: place[key] for key in
+           ["no", "name", "rating", "reviews", "price", "distance_m", "description"]},
+        "오늘 영업시간": info["hours"],
+        "영업 상태": info["status"] or NO_INFO,
+        "특별 영업일": info["special_days"],
+    }
 
 
 def distance_m(a: dict, b: dict) -> int:
@@ -140,7 +170,7 @@ def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Comman
     else:
         status = "부족, 최대 반경까지 검색함"
     result = (
-        f"검색 반경: {radius_m}m\n새 후보: {new}\n"
+        f"검색 반경: {radius_m}m\n새 후보: {[for_ai(place) for place in new]}\n"
         f"지금까지 모은 후보: 총 {len(total)}곳\n상태: {status}"
     )
 
@@ -151,17 +181,29 @@ def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Comman
 
 
 @tool
-def write_cards(cards: list[CardText], runtime: ToolRuntime) -> Command:
-    """비교할 가게 2~3곳의 카드를 쓴다. ask_user로 가게를 비교하기 전에 부른다."""
-    known = {place["no"] for place in runtime.state["candidates"]}
-    unknown = [card.no for card in cards if card.no not in known]
+def write_cards(
+    cards: list[CardText], runtime: ToolRuntime, visit_date: date | None = None
+) -> Command:
+    """비교할 가게 2~3곳의 카드를 쓴다. ask_user로 가게를 비교하기 전에 부른다.
+    visit_date는 오늘이 아닌 날에 갈 때만 YYYY-MM-DD로 넣는다."""
+    by_no = {place["no"]: place for place in runtime.state["candidates"]}
+    unknown = [card.no for card in cards if card.no not in by_no]
     if unknown:
         # 하나라도 틀리면 저장하지 않고 AI가 다시 쓰게 한다
         update = {}
         result = f"거절: 검색 결과에 없는 번호 {unknown}. 번호를 확인해 전부 다시 써라."
+    elif visit_date and visit_date < japan_now().date():
+        update = {}
+        result = f"거절: {visit_date}은 지난 날짜다. 날짜를 확인해 다시 써라."
     else:
-        update = {"cards": {str(card.no): card.model_dump() for card in cards}}
-        result = f"카드 저장: {[card.no for card in cards]}"
+        day = str(visit_date) if visit_date else None
+        update = {"cards": {
+            str(card.no): {**card.model_dump(), "visit_date": day} for card in cards
+        }}
+        lines = [
+            f"{card.no}번: {hours_info(by_no[card.no], visit_date)}" for card in cards
+        ]
+        result = "카드 저장\n" + "\n".join(lines)
 
     return Command(update={
         **update,
@@ -192,7 +234,7 @@ llm_with_tools = llm.bind_tools(tools, parallel_tool_calls=False)
 
 
 def agent(state: State):
-    now = datetime.now(JAPAN_TIME)
+    now = japan_now()
     current = f"""
 
 [현재 상황]
@@ -226,10 +268,11 @@ def make_card(place: dict, text: dict | None) -> dict:
         "lat", "lng", "url", "reviews_url",
     ]
     text = text or {}
+    day = text.get("visit_date")
     return {
         **{key: place[key] for key in keys},
         "kind": place_kind(place["rating"], place["reviews"]),
-        "hours": text.get("hours") or NO_INFO,
+        **hours_info(place, date.fromisoformat(day) if day else None),
         "features": text.get("features", []),
         "pros": text.get("pros", []),
         "cons": text.get("cons", []),

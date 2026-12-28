@@ -12,14 +12,12 @@ SAMPLE = Path(__file__).parent.parent / "samples" / "search_response.json"
 CARDS = [
     {
         "no": 1,
-        "hours": "오전 11시~오후 10시",
         "features": ["진한 간장 양념의 아부라소바 전문점"],
         "pros": ["토핑 종류가 많음"],
         "cons": ["저녁에는 줄이 김"],
     },
     {
         "no": 2,
-        "hours": "오전 11시 30분~오후 9시",
         "features": ["카운터 8석의 작은 가게", "담백한 국물"],
         "pros": ["바로 입장할 수 있음"],
         "cons": ["현금만 받음"],

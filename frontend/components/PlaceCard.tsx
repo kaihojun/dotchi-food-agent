@@ -54,6 +54,18 @@ export default function PlaceCard({ place, number, origin, onSelect }: Props) {
           : `리뷰 ${place.reviews.toLocaleString("ko-KR")}개`}
         {" · "}
         {place.distance_m.toLocaleString("ko-KR")}m
+        {place.status && (
+          <span
+            className={
+              place.status === "영업 중"
+                ? "font-bold text-green-700"
+                : "font-bold text-gray-600"
+            }
+          >
+            {" · "}
+            {place.status}
+          </span>
+        )}
       </p>
 
       <dl className="mt-2 flex flex-col gap-1 border-t border-gray-200 pt-2">
@@ -61,6 +73,9 @@ export default function PlaceCard({ place, number, origin, onSelect }: Props) {
           label="영업시간"
           items={place.hours === NO_INFO ? [] : [place.hours]}
         />
+        {place.special_days.length > 0 && (
+          <Row label="특별 영업" items={place.special_days} />
+        )}
         <Row label="금액" items={place.price ? [place.price] : []} />
         <Row label="특징" items={place.features} />
         <Row label="장점" items={place.pros} />

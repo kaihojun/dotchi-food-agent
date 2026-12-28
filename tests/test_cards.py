@@ -1,6 +1,7 @@
 """실행: venv\\Scripts\\python -m unittest discover tests -t ."""
 import unittest
 import uuid
+from datetime import datetime
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
@@ -49,6 +50,11 @@ class ChatTest(unittest.TestCase):
         google = patch.object(agent, "find_places", fake_places)
         google.start()
         self.addCleanup(google.stop)
+        # 2026-12-28 월요일 오후 3시에 시험하는 것으로 고정한다
+        now = datetime(2026, 12, 28, 15, 0, tzinfo=agent.JAPAN_TIME)
+        clock = patch.object(agent, "japan_now", lambda: now)
+        clock.start()
+        self.addCleanup(clock.stop)
 
     def use(self, llm):
         ai = patch.object(agent, "llm_with_tools", llm)
@@ -72,11 +78,37 @@ class ChatTest(unittest.TestCase):
         self.assertAlmostEqual(first["distance_m"], 267, delta=2)
         kinds = [p["kind"] for p in result["places"]]
         self.assertEqual(kinds, ["검증된 인기 가게", "숨은 가게 후보", "리뷰가 아주 적음"])
+        self.assertEqual(first["hours"], "오전 11시~다음 날 오전 4시")
+        self.assertEqual(first["status"], "영업 중")
+        self.assertEqual(first["special_days"], [
+            "12월 31일(목) 오전 11시~오후 3시", "1월 1일(금)~1월 3일(일) 휴무",
+        ])
+        self.assertEqual(second["status"], "쉬는 시간")
         # AI가 쓴 값
         self.assertEqual(second["cons"], ["현금만 받음"])
         # 없는 정보
         self.assertIsNone(third["price"])
         self.assertEqual((third["hours"], third["pros"]), ("정보 없음", []))
+        self.assertIsNone(third["status"])
+
+    def test_다른_날에_가면_그날의_영업시간을_보여준다(self):
+        llm = self.use(ScriptedLLM(
+            search(),
+            call("write_cards", cards=CARDS[:1], visit_date="2027-01-01"),
+            AIMessage("끝 [1]"),
+        ))
+        card = self.send("1월 1일에 아부라소바")["places"][0]
+        self.assertEqual((card["hours"], card["status"]), ("1월 1일(금) 휴무", None))
+        self.assertIn("1월 1일(금) 휴무", llm.received[2][-1].text)
+
+    def test_지난_날짜로는_카드를_쓰지_않는다(self):
+        llm = self.use(ScriptedLLM(
+            search(),
+            call("write_cards", cards=CARDS[:1], visit_date="2026-12-27"),
+            AIMessage("끝"),
+        ))
+        self.send("아부라소바")
+        self.assertIn("지난 날짜", llm.received[2][-1].text)
 
     def test_답하면_추천한_순서로_카드가_온다(self):
         self.use(DemoLLM())
