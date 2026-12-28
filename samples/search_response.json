@@ -1,0 +1,38 @@
+{
+  "summary": "가짜 아부라소바 본점은 진한 간장 양념의 아부라소바 전문점입니다. 4.5★ (1,200) 가격은 1,000~2,000엔입니다. 토핑 종류가 많지만 저녁에는 줄이 깁니다. 매일 오전 11시~오후 10시에 영업합니다. [0]\n\n가짜 골목 소바는 카운터 8석의 작은 가게입니다. 4.3★ (85) 담백한 국물이 특징이고 바로 입장할 수 있습니다. 현금만 받습니다. 매일 오전 11시 30분~오후 9시에 영업합니다. [1]\n\n가짜 새내기 멘은 매운맛 단계를 고를 수 있는 가게입니다. 4.8★ (6) [2]\n\n가짜 별점낮은 라멘은 역 앞에 있습니다. 3.2★ (540) [3]\n\n가짜 먼 소바는 정원이 있는 가게입니다. 4.6★ (900) [4]",
+  "places": [
+    {
+      "id": "fake-place-1",
+      "attribution": { "title": "가짜 아부라소바 본점 - Google Maps" },
+      "location": { "latitude": 35.6920, "longitude": 139.7006 },
+      "googleMapsLinks": {
+        "placeUrl": "https://maps.google.com/?cid=1",
+        "reviewsUrl": "https://maps.google.com/?cid=1&reviews=1"
+      }
+    },
+    {
+      "id": "fake-place-2",
+      "attribution": { "title": "가짜 골목 소바 - Google Maps" },
+      "location": { "latitude": 35.6896, "longitude": 139.7030 },
+      "googleMapsLinks": { "placeUrl": "https://maps.google.com/?cid=2" }
+    },
+    {
+      "id": "fake-place-3",
+      "attribution": { "title": "가짜 새내기 멘 - Google Maps" },
+      "location": { "latitude": 35.6870, "longitude": 139.7006 },
+      "googleMapsLinks": { "placeUrl": "https://maps.google.com/?cid=3" }
+    },
+    {
+      "id": "fake-place-4",
+      "attribution": { "title": "가짜 별점낮은 라멘 - Google Maps" },
+      "location": { "latitude": 35.6900, "longitude": 139.7010 },
+      "googleMapsLinks": { "placeUrl": "https://maps.google.com/?cid=4" }
+    },
+    {
+      "id": "fake-place-5",
+      "attribution": { "title": "가짜 먼 소바 - Google Maps" },
+      "location": { "latitude": 35.7100, "longitude": 139.7006 },
+      "googleMapsLinks": { "placeUrl": "https://maps.google.com/?cid=5" }
+    }
+  ]
+}

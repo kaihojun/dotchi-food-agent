@@ -12,6 +12,7 @@ from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, ToolRuntime, tools_condition
 from langgraph.types import Command, interrupt
+from pydantic import BaseModel, Field
 
 from places import find_places
 
@@ -19,6 +20,9 @@ load_dotenv()
 
 MAX_RADIUS = 2000
 MIN_CANDIDATES = 2
+POPULAR_REVIEWS = 300  # 임시 값
+FEW_REVIEWS = 10  # 임시 값
+NO_INFO = "정보 없음"
 
 RULES = """너는 일본 맛집 추천 agent다.
 
@@ -26,8 +30,9 @@ RULES = """너는 일본 맛집 추천 agent다.
 1. 사용자는 지도에 핀을 찍어 위치를 정했다. 지역은 묻지 않는다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
 3. 검색 결과의 상태가 "부족"이고 다음 반경이 있으면, 그 반경으로 다시 검색한다. 최대 반경까지 검색했으면 찾은 후보만으로 답하고, 없으면 없다고 말한다.
-4. 후보가 2곳 이상이면 차이를 비교해 ask_user로 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
-5. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
+4. 비교할 후보 2~3곳을 골라 write_cards로 가게 카드를 쓴다. 후보가 1곳뿐이면 1곳만 쓴다.
+5. 후보가 2곳 이상이면 카드를 쓴 가게들의 차이로 ask_user를 불러 취향을 한 번 묻는다. 이미 말한 취향은 묻지 않는다.
+6. 답을 들으면 가장 맞는 1곳과 이유, 다른 후보 1곳을 거리와 함께 추천한다.
 
 [영업시간]
 - 방문 날짜를 말하지 않았으면 오늘 가는 것으로 본다.
@@ -37,8 +42,14 @@ RULES = """너는 일본 맛집 추천 agent다.
 - 시간은 "오전 11시~다음 날 오전 7시"처럼 한국어로 쓴다.
 - "연중무휴"라고 쓰지 않는다.
 
+[가게 카드]
+- 별점, 리뷰 수, 거리, 금액은 화면이 따로 보여주므로 카드에 쓰지 않는다.
+- hours는 방문하는 날의 영업시간이다. 모르면 "정보 없음"이라고 쓴다.
+- features는 특징 2~3개, pros는 장점, cons는 단점이다. 하나를 짧은 한 줄로 쓴다.
+- 가게 설명에 적힌 내용만 쓴다. 장점이나 단점이 적혀 있지 않으면 빈 목록으로 둔다.
+
 [답변 모양]
-- 비교 질문: ask_user의 question 안에 후보 2~3곳의 이름과 비교를 반드시 넣는다. 가게마다 두 줄 이내로 별점, 거리, 가장 큰 차이만 쓰고, 마지막 줄에 한 문장으로 묻는다.
+- 비교 질문: 카드가 함께 보이므로 카드 내용을 되풀이하지 않는다. ask_user의 question 안에 카드를 쓴 가게의 이름과 [no]를 모두 넣고, 가장 큰 차이를 세 줄 이내로 묻는다.
 - 최종 추천: 전체 다섯 줄 이내로 쓴다.
 - 별표나 # 같은 꾸밈 기호는 쓰지 않는다.
 
@@ -58,8 +69,30 @@ WEEKDAYS = "월화수목금토일"
 
 class State(MessagesState):
     candidates: Annotated[list, operator.add]
+    cards: Annotated[dict, operator.or_]  # 가게 번호(글자) → AI가 쓴 카드 글
     pin: dict
     radius: int
+
+
+class CardText(BaseModel):
+    """가게 카드에서 AI가 쓰는 부분. 숫자는 코드가 채우므로 여기에 없다."""
+
+    no: int = Field(description="검색 결과의 no")
+    hours: str = Field(default=NO_INFO, description="방문하는 날의 영업시간")
+    features: list[str] = Field(default=[], max_length=3, description="특징")
+    pros: list[str] = Field(default=[], max_length=3, description="장점")
+    cons: list[str] = Field(default=[], max_length=3, description="단점")
+
+
+def place_kind(rating: float | None, reviews: int | None) -> str | None:
+    """별점과 리뷰 수로 가게 종류를 정한다. 어디에도 들지 않으면 None."""
+    if rating is None or reviews is None:
+        return None
+    if reviews < FEW_REVIEWS:
+        return "리뷰가 아주 적음"
+    if rating < 4.0:
+        return None
+    return "검증된 인기 가게" if reviews >= POPULAR_REVIEWS else "숨은 가게 후보"
 
 
 def distance_m(a: dict, b: dict) -> int:
@@ -118,12 +151,35 @@ def search_restaurants(food: str, radius_m: int, runtime: ToolRuntime) -> Comman
 
 
 @tool
-def ask_user(question: str) -> str:
+def write_cards(cards: list[CardText], runtime: ToolRuntime) -> Command:
+    """비교할 가게 2~3곳의 카드를 쓴다. ask_user로 가게를 비교하기 전에 부른다."""
+    known = {place["no"] for place in runtime.state["candidates"]}
+    unknown = [card.no for card in cards if card.no not in known]
+    if unknown:
+        # 하나라도 틀리면 저장하지 않고 AI가 다시 쓰게 한다
+        update = {}
+        result = f"거절: 검색 결과에 없는 번호 {unknown}. 번호를 확인해 전부 다시 써라."
+    else:
+        update = {"cards": {str(card.no): card.model_dump() for card in cards}}
+        result = f"카드 저장: {[card.no for card in cards]}"
+
+    return Command(update={
+        **update,
+        "messages": [ToolMessage(result, tool_call_id=runtime.tool_call_id)],
+    })
+
+
+@tool
+def ask_user(question: str, runtime: ToolRuntime) -> str:
     """후보를 고르는 데 필요한 것을 사용자에게 한 가지 물어본다."""
+    cards = runtime.state["cards"]
+    missing = [no for no in find_numbers(question) if str(no) not in cards]
+    if missing:
+        return f"거절: {missing}번은 카드가 없다. write_cards로 먼저 쓰고 다시 물어라."
     return interrupt(question)
 
 
-tools = [search_restaurants, ask_user]
+tools = [search_restaurants, write_cards, ask_user]
 
 
 llm = ChatAnthropic(
@@ -158,8 +214,30 @@ builder.add_edge("tools", "agent")
 graph = builder.compile(checkpointer=InMemorySaver())
 
 
+def find_numbers(text: str) -> list[int]:
+    """글에 나온 가게 번호 [no]를 나온 순서대로, 겹치지 않게 뽑는다."""
+    return list(dict.fromkeys(int(n) for n in re.findall(r"\[(\d+)\]", text)))
+
+
+def make_card(place: dict, text: dict | None) -> dict:
+    """코드가 가진 숫자와 AI가 쓴 글을 합쳐 화면용 카드를 만든다."""
+    keys = [
+        "id", "name", "rating", "reviews", "price", "distance_m",
+        "lat", "lng", "url", "reviews_url",
+    ]
+    text = text or {}
+    return {
+        **{key: place[key] for key in keys},
+        "kind": place_kind(place["rating"], place["reviews"]),
+        "hours": text.get("hours") or NO_INFO,
+        "features": text.get("features", []),
+        "pros": text.get("pros", []),
+        "cons": text.get("cons", []),
+    }
+
+
 def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
-    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 15}
+    config = {"configurable": {"thread_id": thread_id}, "recursion_limit": 25}
     location = {"pin": pin, "radius": radius}
     waiting = graph.get_state(config).interrupts
 
@@ -177,15 +255,12 @@ def chat(thread_id: str, message: str, pin: dict, radius: int) -> dict:
 
     # 답변에 나온 순서대로 가게를 고르고, 화면용 번호 1, 2, 3을 붙인다
     by_no = {p["no"]: p for p in result.get("candidates", [])}
-    order = []
-    for n in re.findall(r"\[(\d+)\]", reply):
-        if int(n) in by_no and int(n) not in order:
-            order.append(int(n))
+    order = [no for no in find_numbers(reply) if no in by_no]
 
     def to_label(match: re.Match) -> str:
         no = int(match[1])
         return f" ({order.index(no) + 1})" if no in order else ""
 
-    keys = ["id", "name", "rating", "distance_m", "lat", "lng", "url"]
-    places = [{key: by_no[no][key] for key in keys} for no in order]
+    cards = result.get("cards", {})
+    places = [make_card(by_no[no], cards.get(str(no))) for no in order]
     return {"reply": re.sub(r"\s*\[(\d+)\]", to_label, reply), "places": places}

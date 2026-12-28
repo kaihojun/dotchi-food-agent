@@ -1,6 +1,7 @@
 "use client";
 
-import { useRef, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
+import PlaceCard from "@/components/PlaceCard";
 
 const API_URL = "http://127.0.0.1:8000";
 
@@ -10,14 +11,24 @@ export type Place = Pin & {
   id: string;
   name: string;
   rating: number | null;
+  reviews: number | null;
+  price: string | null;
+  kind: string | null;
   distance_m: number;
   url: string;
+  reviews_url: string;
+  // 아래 네 개는 AI가 쓴 글
+  hours: string;
+  features: string[];
+  pros: string[];
+  cons: string[];
 };
 
 type Message = {
   role: "user" | "dotchi";
   text: string;
   places?: Place[];
+  origin?: Pin; // 이 답변의 거리를 잰 위치
 };
 
 type Props = {
@@ -39,6 +50,12 @@ export default function ChatPanel({
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const endRef = useRef<HTMLDivElement>(null);
+
+  // 카드가 길어서 새 답변이 화면 밖으로 밀리므로 맨 아래로 내린다
+  useEffect(() => {
+    endRef.current?.scrollIntoView({ block: "nearest" });
+  }, [messages, loading]);
 
   function addMessage(message: Message) {
     setMessages((previous) => [...previous, message]);
@@ -69,7 +86,12 @@ export default function ChatPanel({
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
       const data: { reply: string; places: Place[] } = await response.json();
-      addMessage({ role: "dotchi", text: data.reply, places: data.places });
+      addMessage({
+        role: "dotchi",
+        text: data.reply,
+        places: data.places,
+        origin: pin,
+      });
       onPlaces(data.places);
     } catch {
       addMessage({
@@ -87,42 +109,31 @@ export default function ChatPanel({
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
         {messages.map((message, index) => (
-          <div
-            key={index}
-            className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
-              message.role === "user"
-                ? "self-end bg-rose-600 text-white"
-                : "self-start bg-gray-100"
-            }`}
-          >
-            <p>{message.text}</p>
-            {message.places && message.places.length > 0 && (
-              <ol className="mt-3 list-inside list-decimal border-t pt-2 text-sm">
-                {message.places.map((place) => (
-                  <li key={place.id} className="mt-1">
-                    <a
-                      href={place.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="text-blue-700 underline"
-                    >
-                      {place.name} - Google Maps
-                    </a>
-                    <button
-                      onClick={() => onSelectPlace(place)}
-                      className="ml-2 rounded bg-white px-2 py-0.5 shadow"
-                    >
-                      정보 보기
-                    </button>
-                  </li>
-                ))}
-              </ol>
-            )}
+          <div key={index} className="flex flex-col gap-2">
+            {message.places?.map((place, placeIndex) => (
+              <PlaceCard
+                key={place.id}
+                place={place}
+                number={placeIndex + 1}
+                origin={message.origin}
+                onSelect={onSelectPlace}
+              />
+            ))}
+            <p
+              className={`max-w-[85%] whitespace-pre-wrap rounded-2xl px-4 py-2 ${
+                message.role === "user"
+                  ? "self-end bg-rose-600 text-white"
+                  : "self-start bg-gray-100"
+              }`}
+            >
+              {message.text}
+            </p>
           </div>
         ))}
         {loading && (
           <p className="self-start text-gray-500">맛집을 비교하고 있어요...</p>
         )}
+        <div ref={endRef} />
       </div>
 
       <form onSubmit={handleSubmit} className="flex gap-2 border-t p-4">

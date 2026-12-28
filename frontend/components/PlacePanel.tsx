@@ -3,6 +3,7 @@
 import { useEffect, useRef } from "react";
 import { useMapsLibrary } from "@vis.gl/react-google-maps";
 import type { Pin } from "@/components/ChatPanel";
+import { directionsUrl } from "@/lib/directions";
 
 type Props = {
   placeId: string;
@@ -43,13 +44,6 @@ export default function PlacePanel({
     return () => details.remove();
   }, [placesLibrary, placeId]);
 
-  const directions = new URLSearchParams({
-    api: "1",
-    destination: name,
-    destination_place_id: placeId,
-  });
-  if (origin) directions.set("origin", `${origin.lat},${origin.lng}`);
-
   // 검색한 장소는 왼쪽(검색창 아래), 추천 가게는 오른쪽에 띄운다
   const position =
     side === "left" ? "left-4 top-32 bottom-28 w-80" : "inset-y-4 right-4 w-[360px]";
@@ -64,7 +58,7 @@ export default function PlacePanel({
           {distance === undefined ? name : `기준 위치에서 ${distance}m`}
         </p>
         <a
-          href={`https://www.google.com/maps/dir/?${directions}`}
+          href={directionsUrl(placeId, name, origin)}
           target="_blank"
           rel="noreferrer"
           className="rounded bg-rose-600 px-3 py-1 text-sm text-white"
