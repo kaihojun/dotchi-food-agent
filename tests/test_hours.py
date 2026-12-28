@@ -7,7 +7,10 @@ from hours import describe, open_status, parse_hours, special_days, times_on
 LATE = "(4.3★ (100) · 주소 · ¥1000-2000 · Mon-Sat: 11AM-4AM; Sun: 11AM-10PM [Exception] 2027-01-01 to 2027-01-03: Closed) 은(는) 가게"
 ALWAYS = "(4.3★ (100) · Mon-Sun: Open 24 hours [Exception] 2026-12-31: 12AM-10PM; 2027-01-01: 11AM-10PM; 2027-01-02: 11AM-12AM) 은(는)"
 NORMAL = "(4.6★ (100) · Mon-Sun: 10AM-11PM [Exception] 2026-12-31: 10AM-3PM; 2027-01-01: Closed) 가게"
-# 실제로는 아직 못 본, 있을 법한 형식
+# 2026-12-28에 추가로 본 형식: 가게 이름과 주방 시간, 여러 번 나오는 [Exception], AM/PM 생략
+KITCHEN = "(4.4★ (100) · [가게 이름] Mon-Sun: 10AM-10PM [Exception] 2026-12-31: 10AM-6:30PM; 2027-01-01: Closed / [Kitchen] Mon-Sun: 10:30AM-9:30PM) 가게"
+REPEAT = "(4.1★ (100) · Mon-Sun: 11:30AM-3PM, 5:30-9:30PM [Exception] 2026-12-29 to 2026-12-30: 11:30AM-3PM, 5:30-8PM [Exception] 2027-01-01 to 2027-01-02: Closed; 2027-01-03: 11:30AM-3PM, 5:30-9PM) 가게"
+NOON = "(4.5★ (100) · Mon-Fri: 12-2:30PM, 6-10:30PM; Sat-Sun: 6:30-10:30AM) 가게"
 BREAK = "(4.0★ (10) · Mon, Wed-Fri: 11:30AM-2PM, 5PM-9PM; Tue: Closed) 가게"
 
 
@@ -26,6 +29,12 @@ class ReadTest(unittest.TestCase):
             (ALWAYS, "2026-12-31", "오전 0시~오후 10시"),
             (ALWAYS, "2027-01-02", "오전 11시~밤 12시"),
             (NORMAL, "2026-12-31", "오전 10시~오후 3시"),
+            (KITCHEN, "2026-12-28", "오전 10시~오후 10시"),
+            (KITCHEN, "2026-12-31", "오전 10시~오후 6시 30분"),
+            (REPEAT, "2026-12-30", "오전 11시 30분~오후 3시, 오후 5시 30분~오후 8시"),
+            (REPEAT, "2027-01-02", "휴무"),
+            (NOON, "2026-12-28", "오후 12시~오후 2시 30분, 오후 6시~오후 10시 30분"),
+            (NOON, "2027-01-02", "오전 6시 30분~오전 10시 30분"),
             (BREAK, "2026-12-28", "오전 11시 30분~오후 2시, 오후 5시~오후 9시"),
             (BREAK, "2026-12-29", "휴무"),
             (BREAK, "2027-01-02", None),  # 토요일은 적혀 있지 않다
@@ -41,7 +50,7 @@ class ReadTest(unittest.TestCase):
             "",
             "매일 오전 11시에 엽니다",
             "(Sunshine City 1F · ¥1000-2000) 가게",
-            "(Mon-Sun: 5-10PM) 가게",
+            "(Mon-Sun: 5-10) 가게",
             "(Mon-Sun: 25AM-10PM) 가게",
             "(Mon-Sat: 11AM-10PM; Sun: By appointment) 가게",
             "(Mon-Sun: 11AM-10PM [Exception] 2026-13-99: Closed) 가게",

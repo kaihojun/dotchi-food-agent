@@ -2,6 +2,7 @@
 
 읽는 형식:
   Mon-Sat: 11AM-4AM; Sun: 11AM-10PM [Exception] 2027-01-01 to 2027-01-03: Closed
+  [가게 이름] Mon-Sun: 11:30AM-3PM, 5-10PM / [Kitchen] Mon-Sun: 11:30AM-9PM
 
 시각은 그날 0시부터 센 분으로 다룬다. 다음 날로 넘어가면 1440분보다 커진다.
 (오전 11시~다음 날 오전 4시 = [660, 1680])
@@ -19,7 +20,8 @@ _DATE = r"\d{4}-\d{2}-\d{2}"
 # 주소의 "Sunshine City" 같은 글과 헷갈리지 않게 요일 뒤에 콜론이 있는 곳만 찾는다
 SCHEDULE = re.compile(rf"\b({_DAY}(?:(?:{_DASH}|\s*,\s*){_DAY})*:[^()]*)\)")
 TIME = r"(\d{1,2})(?::(\d{2}))?\s*(AM|PM)"
-TIME_RANGE = re.compile(rf"{TIME}{_DASH}{TIME}")
+# "5-10PM"처럼 앞의 AM/PM을 생략하면 뒤와 같다는 뜻이다
+TIME_RANGE = re.compile(rf"{TIME}?{_DASH}{TIME}")
 
 
 def _minutes(hour: str, minute: str | None, half: str) -> int:
@@ -40,7 +42,8 @@ def _read_times(text: str) -> list[list[int]]:
         match = TIME_RANGE.fullmatch(part.strip())
         if not match:
             raise ValueError(f"모르는 시간 형식: {part}")
-        start, end = _minutes(*match.groups()[:3]), _minutes(*match.groups()[3:])
+        hour, minute, half, *end_time = match.groups()
+        start, end = _minutes(hour, minute, half or end_time[2]), _minutes(*end_time)
         times.append([start, end if end > start else end + DAY])
     return sorted(times)
 
@@ -73,7 +76,11 @@ def parse_hours(description: str) -> dict | None:
     match = SCHEDULE.search(description)
     if not match:
         return None
-    weekly_text, _, exception_text = match[1].partition("[Exception]")
+    # 첫 묶음이 가게 영업시간이고, 뒤에는 주방이나 입장 시간이 따로 붙는다
+    store_hours = re.split(r"\s/\s*\[", match[1])[0]
+    # [Exception]은 여러 번 나올 수 있다
+    weekly_text, *exception_texts = store_hours.split("[Exception]")
+    exception_text = ";".join(exception_texts)
     weekly, exceptions = {}, {}
     try:
         for entry in filter(str.strip, weekly_text.split(";")):

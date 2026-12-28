@@ -9,7 +9,8 @@ type Props = {
 };
 
 export default function GroupChoice({ choices, onChoose }: Props) {
-  const [openOnly, setOpenOnly] = useState(choices.open_only);
+  // 문 닫은 가게도 함께 보는 것이 기본이다. 사용자가 직접 켤 때만 거른다
+  const [openOnly, setOpenOnly] = useState(false);
   const openCounts = choices.groups
     .map((group) => `${group.group} ${group.open_count}곳`)
     .join(", ");

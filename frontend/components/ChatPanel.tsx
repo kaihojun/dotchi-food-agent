@@ -38,7 +38,6 @@ export type Group = {
 export type Choices = {
   groups: Group[];
   show_open_only: boolean;
-  open_only: boolean;
 };
 
 export type Choice = { group: Group["group"]; open_only: boolean };
@@ -70,11 +69,16 @@ export default function ChatPanel({
   ]);
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
+  const lastRef = useRef<HTMLDivElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
-  // 카드가 길어서 새 답변이 화면 밖으로 밀리므로 맨 아래로 내린다
+  // 카드가 있는 답변은 첫 카드부터 보이게 하고, 나머지는 맨 아래로 내린다
   useEffect(() => {
-    endRef.current?.scrollIntoView({ block: "nearest" });
+    if (messages.at(-1)?.places?.length) {
+      lastRef.current?.scrollIntoView({ block: "start" });
+    } else {
+      endRef.current?.scrollIntoView({ block: "nearest" });
+    }
   }, [messages, loading]);
 
   function addMessage(message: Message) {
@@ -139,7 +143,11 @@ export default function ChatPanel({
 
       <div className="flex flex-1 flex-col gap-3 overflow-y-auto p-4">
         {messages.map((message, index) => (
-          <div key={index} className="flex flex-col gap-2">
+          <div
+            key={index}
+            ref={index === messages.length - 1 ? lastRef : undefined}
+            className="flex scroll-mt-4 flex-col gap-2"
+          >
             {message.places?.map((place, placeIndex) => (
               <PlaceCard
                 key={place.id}

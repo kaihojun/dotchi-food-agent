@@ -48,17 +48,15 @@ class GroupTest(unittest.TestCase):
         self.assertEqual([g["count"] for g in choices["groups"]], [1, 2])
         self.assertEqual([g["open_count"] for g in choices["groups"]], [1, 0])
         self.assertTrue(choices["show_open_only"])
-        self.assertFalse(choices["open_only"])  # 기본은 꺼 둔다
+        self.assertNotIn("open_only", choices)  # 칸을 켜는 것은 사용자만 한다
 
     def test_방문_시점에_따라_선택_칸이_바뀐다(self):
-        for visit, shown, checked in [("지금", True, True), ("다른 날", False, False)]:
+        for visit, shown in [("오늘", True), ("다른 날", False)]:
             with self.subTest(visit):
                 self.thread = str(uuid.uuid4())
                 self.use(search(), call("ask_group", visit=visit))
                 choices = self.send()["choices"]
-                self.assertEqual(
-                    (choices["show_open_only"], choices["open_only"]), (shown, checked)
-                )
+                self.assertEqual(choices["show_open_only"], shown)
 
     def test_고른_그룹의_카드만_쓸_수_있다(self):
         llm = self.use(

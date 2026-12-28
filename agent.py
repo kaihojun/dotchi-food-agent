@@ -30,11 +30,12 @@ FEW_REVIEWS = 10  # 임시 값
 NO_INFO = "정보 없음"
 
 RULES = """너는 일본 맛집 추천 agent다.
+사용자의 말 뒤에 붙는 [현재 상황]은 코드가 적은 것이다. 여러 개면 마지막 것을 따른다.
 
 [순서]
 1. 사용자는 지도에 핀을 찍어 위치를 정했다. 지역은 묻지 않는다.
 2. 처음에는 사용자가 고른 반경으로 검색한다.
-3. 판정이 "충분"이면 더 검색하지 않는다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 없다고 말한다.
+3. 판정이 "충분"이면 더 검색하지 않는다. "부족"이면 [부족할 때]에 따라 행동을 하나 고른다. 후보가 하나도 없으면 ask_user로 없다고 알리고, 반경을 넓힐지 다른 음식을 찾을지 묻는다.
 4. 검색이 끝나면 ask_group으로 인기 가게와 숨은 가게 중 어느 쪽이 좋은지 묻는다. 이때 가게 이름이나 카드를 먼저 보여주지 않는다. 다음 경우에는 묻지 않고 5번으로 간다.
    - 사용자가 유명한 곳이나 숨은 곳을 원한다고 이미 말했다.
    - 한 그룹에만 가게가 있다. 이때는 다음에 쓰는 글에서 "이 근처에는 인기 가게만 있어요"처럼 알린다.
@@ -46,7 +47,15 @@ RULES = """너는 일본 맛집 추천 agent다.
 검색 결과의 "고를 수 있는 행동" 중에서 사용자의 말과 찾은 가게를 보고 고른다.
 - 반경 넓히기: 그 음식을 파는 가게가 있지만 수가 모자랄 때. 알려준 다음 반경으로 검색한다.
 - 비슷한 음식으로 검색: 그 음식을 파는 가게 자체가 거의 없을 때. similar_to에 원래 food를 넣는다. 국물 없는 면을 원하는데 국물 라멘을 찾는 것처럼 성격이 다른 음식은 안 된다.
-- 멈추기: 사용자가 가까운 곳만 원할 때, 사용자가 원한다고 말한 그룹은 이미 2곳 이상일 때, 더 찾아도 나아지지 않을 때. 찾은 후보만으로 다음 순서로 간다.
+- 멈추기: 사용자가 가까운 곳만 원할 때(걸어서 1분은 약 80m로 본다), 사용자가 원한다고 말한 그룹은 이미 2곳 이상일 때, 더 찾아도 나아지지 않을 때. 찾은 후보만으로 다음 순서로 간다.
+
+[대화가 이어질 때]
+순서를 처음부터 되풀이하지 말고, 사용자의 말에 필요한 행동만 한다.
+- 이미 찾은 가게에 대해 물으면 검색하지 말고 가진 정보로 바로 답한다. 답변에 그 가게의 이름과 [no]를 쓴다.
+- 보여준 가게가 마음에 안 든다고 하면, 이미 찾은 후보 중에 맞는 곳이 있는지 먼저 본다. 없을 때만 다시 검색한다.
+- 다른 음식을 원하면 새로 검색하고 4번부터 다시 한다.
+- 싫다고 한 가게는 다시 추천하지 않는다.
+- ask_user로 물은 뒤 사용자가 답 대신 다른 것을 물으면, 그 물음에 먼저 답한다. 이어서 다시 물을 때는 question 안에 그 답을 먼저 쓴다.
 
 [두 그룹]
 - 인기 가게는 별점 4.0 이상에 리뷰 300개 이상, 숨은 가게는 별점 4.0 이상에 리뷰 300개 미만이다. 코드가 나눠 준다.
@@ -64,9 +73,12 @@ RULES = """너는 일본 맛집 추천 agent다.
 - 별점, 리뷰 수, 거리, 금액, 영업시간은 화면이 따로 보여주므로 카드에 쓰지 않는다.
 - features는 특징 2~3개, pros는 장점, cons는 단점이다. 하나를 짧은 한 줄로 쓴다.
 - 가게 설명에 적힌 내용만 쓴다. 장점이나 단점이 적혀 있지 않으면 빈 목록으로 둔다.
+- 여러 가게에 똑같이 해당하는 점보다 그 가게만의 다른 점을 먼저 쓴다.
+- 없는 시설은 "휠체어로 들어가기 어려움"처럼 뜻이 분명하게 쓴다.
 
 [답변 모양]
-- 비교 질문: 카드가 함께 보이므로 카드 내용을 되풀이하지 않는다. ask_user의 question 안에 카드를 쓴 가게의 이름과 [no]를 모두 넣고, 가장 큰 차이를 세 줄 이내로 묻는다.
+- 비교 질문: 카드가 함께 보이므로 카드 내용을 되풀이하지 않는다. ask_user의 question 안에 카드를 쓴 가게의 이름과 [no]를 모두 넣고, 가게마다 한 줄씩 줄을 바꿔 가장 큰 차이만 쓴 뒤 마지막 줄에 한 가지만 묻는다. 별점, 거리, 영업시간이 아니라 맛, 양, 분위기처럼 취향이 갈리는 차이로 묻는다.
+- 사용자가 원한 조건의 근거가 가게 설명에 없으면, 추천하기 전에 "대기 시간 정보는 없어요"처럼 확인할 수 없다고 먼저 말한다.
 - 최종 추천: 전체 다섯 줄 이내로 쓴다.
 - 별표나 # 같은 꾸밈 기호는 쓰지 않는다.
 
@@ -74,12 +86,12 @@ RULES = """너는 일본 맛집 추천 agent다.
 - 사용자에게 묻는 말은 반드시 ask_user 도구로만 한다. 답변 글에는 질문을 쓰지 않는다.
 - 검색 결과에 적힌 내용만 쓴다. 적힌 내용에서 추측한 말도 쓰지 않는다. (예: "바로 입장"을 "회전율이 좋다"로 바꾸지 않는다)
 - 가게 이름은 검색 결과의 name에 적힌 그대로 쓰고, 바로 뒤에 no를 대괄호로 붙인다. (예: 가게이름 [1])
-- 이름이나 설명으로 보아 같은 체인이면 한 곳만 비교에 넣는다.
+- 같은 체인은 코드가 한 곳만 남긴다. 그래도 이름이나 설명으로 보아 같은 체인이 남아 있으면 한 곳만 비교에 넣는다.
 - "고른 반경 밖"이 True인 가게를 추천할 때는 반경 밖이라고 알린다.
 - "비슷한 음식"이 적힌 가게는 원래 찾던 음식이 아니라 비슷한 음식이라고 알린다.
 - 핀 위치가 지난 검색과 달라졌으면 다시 검색한다.
 - 사용자가 물어본 정보가 검색 결과에 없으면 "정보 없음"이라고 쓴다.
-- 검색 과정이나 내부 안내는 답변에 쓰지 않는다."""
+- 검색 과정이나 내부 안내는 답변에 쓰지 않는다. "설명에 따르면", "가게 설명에", "검색 결과에는" 같은 말도 쓰지 않는다."""
 
 JAPAN_TIME = timezone(timedelta(hours=9))
 WEEKDAYS = "월화수목금토일"
@@ -104,6 +116,11 @@ class CardText(BaseModel):
     cons: list[str] = Field(default=[], max_length=3, description="단점")
 
 
+def without_radius(lines: list[str]) -> list[str]:
+    """반경 이야기는 거리 줄에 이미 나오므로 카드 글에서 뺀다."""
+    return [line for line in lines if "반경" not in line]
+
+
 def place_group(rating: float | None, reviews: int | None) -> str | None:
     """후보를 인기 가게와 숨은 가게로 나눈다. 기준에 못 미치면 None."""
     if rating is None or reviews is None or rating < MIN_RATING:
@@ -123,6 +140,16 @@ def place_kind(rating: float | None, reviews: int | None) -> str | None:
 
 def japan_now() -> datetime:
     return datetime.now(JAPAN_TIME)
+
+
+def situation(pin: dict, radius: int) -> str:
+    """사용자가 말할 때마다 그 메시지에 붙이는 현재 정보. 한번 붙인 뒤에는 고치지 않는다."""
+    now = japan_now()
+    return (
+        "\n\n[현재 상황]\n"
+        f"일본 현재 시각: {now:%Y-%m-%d %H:%M} ({WEEKDAYS[now.weekday()]}요일)\n"
+        f"핀: {pin}\n사용자가 고른 반경: {radius}m"
+    )
 
 
 def hours_info(place: dict, day: date | None = None) -> dict:
@@ -217,7 +244,9 @@ def search_restaurants(
     counts = {group: sum(p["group"] == group for p in found) for group in GROUP_LIMITS}
     new = []
     low_rated = 0
+    same_chain = 0
 
+    nearby = []
     for place in find_places(food, pin, radius_m):
         distance = distance_m(pin, place)
         if distance > radius_m or place["id"] in found_ids:
@@ -225,6 +254,21 @@ def search_restaurants(
         group = place_group(place["rating"], place["reviews"])
         if group is None:
             low_rated += 1
+            continue
+        nearby.append((distance, group, place))
+
+    # 같은 체인은 가장 가까운 한 곳만 남긴다. 이미 찾은 체인이면 새로 넣지 않는다
+    nearest = {}
+    for distance, _, place in nearby:
+        chain = place["chain"]
+        if chain and distance < nearest.get(chain, (math.inf,))[0]:
+            nearest[chain] = (distance, place["id"])
+    found_chains = {p["chain"] for p in found if p["chain"]}
+
+    for distance, group, place in nearby:
+        chain = place["chain"]
+        if chain and (chain in found_chains or nearest[chain][1] != place["id"]):
+            same_chain += 1
             continue
         if counts[group] >= GROUP_LIMITS[group]:
             continue
@@ -243,6 +287,7 @@ def search_restaurants(
         f"검색 반경: {radius_m}m\n"
         f"새 후보: {[for_ai(place, state['radius']) for place in new]}\n"
         f"별점이 {MIN_RATING} 미만이거나 없어서 뺀 가게: {low_rated}곳\n"
+        f"같은 체인의 다른 지점이라 뺀 가게: {same_chain}곳\n"
         + judge(found + new, radius_m, MAX_SEARCHES - searches - 1),
         candidates=new,
         searches=searches + 1,
@@ -276,17 +321,16 @@ def group_question(found: list[dict], user_radius: int, visit: str) -> dict:
             "groups": groups,
             # 다른 날에 갈 사람에게 "지금 영업 중"은 필요 없다
             "show_open_only": visit != "다른 날",
-            "open_only": visit == "지금",
         },
     }
 
 
 @tool
 def ask_group(
-    runtime: ToolRuntime, visit: Literal["미정", "지금", "다른 날"] = "미정"
+    runtime: ToolRuntime, visit: Literal["오늘", "다른 날"] = "오늘"
 ) -> Command:
     """리뷰 많은 인기 가게와 리뷰 적은 숨은 가게 중 어느 쪽이 좋은지 버튼으로 묻는다.
-    visit은 사용자가 지금 간다고 했으면 "지금", 오늘이 아닌 날을 말했으면 "다른 날"이다."""
+    visit은 사용자가 오늘이 아닌 날을 말했을 때만 "다른 날"로 넣는다."""
     state = runtime.state
     last = state.get("last_search") or {}
     found = [
@@ -304,8 +348,9 @@ def ask_group(
 
     # 여기서 멈춘다. 버튼을 누르면 dict, 글로 답하면 글자가 돌아온다
     answer = interrupt(group_question(found, state["radius"], visit))
+    current = situation(state["pin"], state["radius"])
     if isinstance(answer, str):
-        return reply(f"사용자가 버튼 대신 글로 답했다: {answer}")
+        return reply(f"사용자가 버튼 대신 글로 답했다: {answer}{current}")
 
     now = japan_now()
     numbers = [
@@ -314,7 +359,7 @@ def ask_group(
         and (not answer["open_only"] or open_status(p["hours"], now) == "영업 중")
     ]
     picked = f"{answer['group']} 가게" + (", 지금 영업 중인 곳만" if answer["open_only"] else "")
-    return reply(f"사용자가 고른 것: {picked}\n비교할 수 있는 후보: {numbers}", allowed=numbers)
+    return reply(f"사용자가 고른 것: {picked}\n비교할 수 있는 후보: {numbers}{current}", allowed=numbers)
 
 
 @tool
@@ -362,7 +407,8 @@ def ask_user(question: str, runtime: ToolRuntime) -> str:
     missing = [no for no in find_numbers(question) if str(no) not in cards]
     if missing:
         return f"거절: {missing}번은 카드가 없다. write_cards로 먼저 쓰고 다시 물어라."
-    return interrupt(question)
+    answer = interrupt(question)
+    return f"사용자의 답: {answer}{situation(runtime.state['pin'], runtime.state['radius'])}"
 
 
 tools = [search_restaurants, ask_group, write_cards, ask_user]
@@ -370,24 +416,17 @@ tools = [search_restaurants, ask_group, write_cards, ask_user]
 
 llm = ChatAnthropic(
     model="claude-haiku-5-5",
-    max_tokens=2000,
-    timeout=30,
+    max_tokens=4000,  # 카드 3장과 생각이 함께 들어간다. 2000이면 카드가 잘릴 수 있다
+    timeout=60,
     max_retries=2,
 )
 llm_with_tools = llm.bind_tools(tools, parallel_tool_calls=False)
 
 
 def agent(state: State):
-    now = japan_now()
-    current = f"""
-
-[현재 상황]
-일본 현재 시각: {now:%Y-%m-%d %H:%M} ({WEEKDAYS[now.weekday()]}요일)
-핀: {state['pin']}
-사용자가 고른 반경: {state['radius']}m"""
-    response = llm_with_tools.invoke(
-        [SystemMessage(RULES + current)] + state["messages"]
-    )
+    # RULES는 대화 내내 같아야 한다. 앞부분이 바뀌면 Claude가 이전 생각을 이어받지 못하고
+    # 오류를 낸다. 시각처럼 바뀌는 정보는 situation()으로 새 메시지에 붙인다
+    response = llm_with_tools.invoke([SystemMessage(RULES)] + state["messages"])
     return {"messages": [response]}
 
 
@@ -418,9 +457,9 @@ def make_card(place: dict, text: dict | None, user_radius: int) -> dict:
         "kind": place_kind(place["rating"], place["reviews"]),
         "outside_radius": place["distance_m"] > user_radius,
         **hours_info(place, date.fromisoformat(day) if day else None),
-        "features": text.get("features", []),
-        "pros": text.get("pros", []),
-        "cons": text.get("cons", []),
+        "features": without_radius(text.get("features", [])),
+        "pros": without_radius(text.get("pros", [])),
+        "cons": without_radius(text.get("cons", [])),
     }
 
 
@@ -442,7 +481,7 @@ def chat(
         result = graph.invoke(Command(resume=answer, update=location), config)
     else:
         result = graph.invoke(
-            {"messages": [HumanMessage(message)], **location}, config
+            {"messages": [HumanMessage(message + situation(pin, radius))], **location}, config
         )
 
     choices = None
@@ -450,8 +489,14 @@ def chat(
         reply = result["__interrupt__"][0].value
         if isinstance(reply, dict):
             reply, choices = reply["question"], reply["choices"]
+        elif said := result["messages"][-1].text.strip():
+            # AI가 질문 도구를 부르면서 따로 쓴 글도 빠뜨리지 않는다
+            reply = f"{said}\n{reply}"
     else:
         reply = result["messages"][-1].text
+        if not reply.strip():
+            # 출력 한도에서 잘리면 글 없이 끝날 수 있다. 빈 말풍선 대신 오류로 알린다
+            raise RuntimeError("AI가 빈 답을 보냈다")
 
     # 답변에 나온 순서대로 가게를 고르고, 화면용 번호 1, 2, 3을 붙인다
     by_no = {p["no"]: p for p in result.get("candidates", [])}

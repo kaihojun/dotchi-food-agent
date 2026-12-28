@@ -1,13 +1,13 @@
 """실행: venv\\Scripts\\python -m unittest discover tests -t ."""
 import unittest
 import uuid
-from datetime import datetime
+from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from langchain_core.messages import AIMessage
 
 import agent
-from places import find_price
+from places import find_chain, find_price
 from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
 PIN = {"lat": 35.6896, "lng": 139.7006}
@@ -23,10 +23,29 @@ class PriceTest(unittest.TestCase):
             with self.subTest(text):
                 self.assertEqual(find_price(text), "1,000~2,000엔")
 
+    def test_상한이나_하한만_있는_가격(self):
+        self.assertEqual(find_price("· ¥10000+ ·"), "10,000엔 이상")
+        self.assertEqual(find_price("· ¥1-1000 ·"), "1,000엔 이하")
+
     def test_범위가_아니면_금액으로_쓰지_않는다(self):
         for text in ["토핑은 100엔", "영업시간 11:00~22:00", "4.5★ (1,200)", ""]:
             with self.subTest(text):
                 self.assertIsNone(find_price(text))
+
+
+class ChainTest(unittest.TestCase):
+    def test_주소로_체인을_구분한다(self):
+        cases = [
+            ("· https://shop.ganso-aburado.com/japan/detail/112427/?utm=1 ·", "ganso-aburado.com"),
+            ("· https://shop.ganso-aburado.com/japan/detail/112553/ ·", "ganso-aburado.com"),
+            ("· http://www.tunahachi.co.jp/store/5.html ·", "tunahachi.co.jp"),
+            ("· https://www.hotpepper.jp/strJ003828052/ ·", None),
+            ("· https://thecave.owst.jp/ ·", None),
+            ("주소 없음", None),
+        ]
+        for text, expected in cases:
+            with self.subTest(text):
+                self.assertEqual(find_chain(text), expected)
 
 
 class KindTest(unittest.TestCase):
@@ -129,6 +148,47 @@ class ChatTest(unittest.TestCase):
             ["가짜 골목 소바", "가짜 아부라소바 본점"],
         )
         self.assertEqual(result["places"][0]["pros"], ["바로 입장할 수 있음"])
+
+    def test_시간이_지나도_앞의_메시지는_바뀌지_않는다(self):
+        """앞부분이 한 글자라도 바뀌면 실제 Claude는 400 오류를 낸다."""
+        llm = self.use(ScriptedLLM(
+            search(), call("ask_group"), call("write_cards", cards=CARDS[1:]),
+            call("ask_user", question="[2]와 [3] 중 어디요?"), AIMessage("[2]"),
+            AIMessage("네"),
+        ))
+        start = datetime(2026, 12, 28, 15, 0, tzinfo=agent.JAPAN_TIME)
+        steps = [("먹고 싶어", None), ("숨은", {"group": "숨은", "open_only": False}),
+                 ("맵게", None), ("고마워", None)]
+        for i, (message, choice) in enumerate(steps):
+            with patch.object(agent, "japan_now", lambda i=i: start + timedelta(hours=i)):
+                agent.chat(self.thread, message, PIN, 500 + i, choice)
+
+        self.assertEqual(len(llm.received), 6)
+        for before, after in zip(llm.received, llm.received[1:]):
+            self.assertEqual(
+                [(m.type, m.content) for m in before],
+                [(m.type, m.content) for m in after[:len(before)]],
+            )
+        # 새 정보는 마지막 메시지에 들어간다
+        self.assertIn("18:00", llm.received[-1][-1].text)
+
+    def test_반경_이야기는_카드에서_뺀다(self):
+        card = {"no": 1, "cons": ["고른 반경 밖(약 516m)", "예약 불가"]}
+        self.use(ScriptedLLM(search(), call("write_cards", cards=[card]), AIMessage("[1]")))
+        self.assertEqual(self.send("아부라소바")["places"][0]["cons"], ["예약 불가"])
+
+    def test_빈_답은_오류로_처리하고_다시_보낼_수_있다(self):
+        self.use(ScriptedLLM(search(), AIMessage(""), AIMessage("다시 답해요")))
+        with self.assertRaises(RuntimeError):
+            self.send("아부라소바")
+        self.assertEqual(self.send("다시")["reply"], "다시 답해요")
+
+    def test_질문_도구와_함께_쓴_글도_보여준다(self):
+        ask = call("ask_user", question="어느 쪽이 좋으세요?")
+        ask.content = "가게B [2]는 1월 1일에 쉬어요."
+        self.use(ScriptedLLM(search(), ask))
+        result = self.send("1월 1일에 열어?")
+        self.assertEqual(result["reply"], "가게B (1)는 1월 1일에 쉬어요.\n어느 쪽이 좋으세요?")
 
     def test_카드_없이_물으면_거절하고_카드를_쓰게_한다(self):
         # 메시지 ID가 같으면 LangGraph가 덮어쓰므로 매번 새로 만든다

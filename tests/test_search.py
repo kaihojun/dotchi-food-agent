@@ -11,11 +11,11 @@ from tests.fake import ScriptedLLM, call
 PIN = {"lat": 35.6896, "lng": 139.7006}
 
 
-def place(name, meters, reviews, rating=4.5):
+def place(name, meters, reviews, rating=4.5, chain=None):
     """핀에서 북쪽으로 meters만큼 떨어진 가짜 가게."""
     return {
         "id": name, "name": name, "rating": rating, "reviews": reviews,
-        "price": None, "hours": None, "description": name,
+        "price": None, "hours": None, "description": name, "chain": chain,
         "lat": PIN["lat"] + meters / 111195, "lng": PIN["lng"],
         "url": "", "reviews_url": "",
     }
@@ -95,6 +95,30 @@ class SearchTest(unittest.TestCase):
         self.assertNotIn("비슷한 음식'", self.result(1))
         self.assertIn("인기 가게 2곳, 숨은 가게 2곳", self.result(2))
         self.assertIn("'비슷한 음식': 'まぜそば'", self.result(2))
+
+    def test_같은_체인은_가장_가까운_한_곳만_남긴다(self):
+        places = {"油そば": [
+            place("체인 먼 곳", 300, 900, chain="a.com"),
+            place("체인 가까운 곳", 100, 50, chain="a.com"),
+            place("체인 더 먼 곳", 800, 60, chain="a.com"),
+            place("다른 가게", 200, 40, chain="b.com"),
+            place("주소 없음1", 210, 30), place("주소 없음2", 220, 30),
+        ]}
+        self.run_agent(places, search(500), search(1000), AIMessage("끝"))
+        self.assertIn("'체인 가까운 곳'", self.result(1))
+        self.assertNotIn("'체인 먼 곳'", self.result(1))
+        self.assertIn("인기 가게 0곳, 숨은 가게 4곳", self.result(1))
+        self.assertIn("다른 지점이라 뺀 가게: 1곳", self.result(1))
+        # 반경을 넓혀도 이미 찾은 체인은 다시 넣지 않는다
+        self.assertIn("인기 가게 0곳, 숨은 가게 4곳", self.result(2))
+
+    def test_별점이_낮은_지점_때문에_좋은_지점이_빠지지_않는다(self):
+        places = {"油そば": [
+            place("낮은 지점", 100, 900, rating=3.0, chain="a.com"),
+            place("좋은 지점", 300, 900, chain="a.com"),
+        ]}
+        self.run_agent(places, search(500), AIMessage("끝"))
+        self.assertIn("'좋은 지점'", self.result(1))
 
     def test_새_음식은_따로_센다(self):
         places = {
