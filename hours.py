@@ -147,6 +147,13 @@ def describe(times: list[list[int]] | None) -> str | None:
     return ", ".join(f"{_clock(start)}~{_clock(end)}" for start, end in times)
 
 
+def late_close(times: list[list[int]] | None) -> str | None:
+    """밤 11시 이후까지 여는 가게면 언제까지인지 쓴다."""
+    if not times or times[-1][1] < 23 * 60:
+        return None
+    return "24시간 영업" if times == [[0, DAY]] else f"{_clock(times[-1][1])}까지 영업"
+
+
 def date_label(day: date) -> str:
     return f"{day.month}월 {day.day}일({WEEKDAYS[day.weekday()]})"
 

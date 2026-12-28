@@ -7,7 +7,7 @@ from unittest.mock import patch
 from langchain_core.messages import AIMessage
 
 import agent
-from words import menu_words, translate
+from words import fix_typos, food_name, menu_words, translate, unknown_words
 from tests.fake import CARDS, ScriptedLLM, call, fake_places
 
 PIN = {"lat": 35.6896, "lng": 139.7006}
@@ -30,6 +30,42 @@ class LineTest(unittest.TestCase):
                 self.assertEqual(agent.is_grounded(line, TEXT), expected)
 
 
+    def test_없는_말은_하나만_섞여도_뺀다(self):
+        text = "아보카도 연어 에그 토스트 같은 식사 메뉴가 있는 카페입니다. 전용 와이파이와 콘센트가 있습니다. 매운 소스도 고릅니다."
+        cases = [
+            ("공신어로 토스트 등 식사 메뉴 있음", False),
+            ("아보카도 토스트 등 식사 메뉴 있음", True),
+            ("와이파이와 콘센트를 쓸 수 있음", True),
+            ("매워서 소스를 고를 수 있음", True),  # 말끝만 바뀐 말
+            ("토스트에 넣는 뱌슬한 연어 있음", False),
+        ]
+        for line, expected in cases:
+            with self.subTest(line):
+                self.assertEqual(agent.is_grounded(line, text), expected)
+
+    def test_자연스러운_이유는_남긴다(self):
+        # evals/stores.py의 설명을 사람이 바꿔 쓴 것
+        cases = [
+            ("돼지 뼈를 오래 우린 국물이 좋아요", "돼지 뼈를 오래 우린 진한 돈코츠 국물로 알려진 라멘 전문점입니다."),
+            ("혼자 먹기 좋은 칸막이 자리가 있어요", "혼자 앉기 좋은 칸막이 자리가 있습니다."),
+            ("조용히 이야기를 나누고 싶을 때 좋아요", "조용히 이야기하기 좋고 직원이 과하게 말을 걸지 않는다는 평이 있습니다."),
+            ("현금만 받아요", "신선한 회를 냅니다."),
+            ("토핑을 골라 먹는 재미", "아부라소바 전문점입니다."),
+            ("기다리지 않는 작은 가게", "카운터 8석입니다."),
+            ("예약을 받지 않아요", "라멘집입니다."),
+            ("1월 1일에는 쉬어요", "라멘집입니다."),
+            ("카드 결제가 가능해요", "라멘집입니다."),
+            ("그날 여는지 확인할 수 없어요", "라멘집입니다."),
+            ("점심에는 줄이 길 수 있어요", "점심에는 대기가 생길 수 있습니다."),
+        ]
+        for line, source in cases:
+            with self.subTest(line):
+                reply = f"추천: 가 [1]\n- {line}"
+                self.assertEqual(agent.clean_reasons(reply, source), reply)
+        reply = "추천: 가 [1]\n- 공신어로 토스트가 있어요\n- 토스트가 있어요"
+        self.assertEqual(agent.clean_reasons(reply, "토스트"), "추천: 가 [1]\n- 토스트가 있어요")
+
+
 class WordTest(unittest.TestCase):
     def test_설명에_나온_낱말의_뜻만_준다(self):
         self.assertEqual(menu_words("縞ホッケ와 牡蠣"), {"縞ホッケ": "임연수어", "牡蠣": "굴"})
@@ -41,6 +77,27 @@ class WordTest(unittest.TestCase):
         for name, korean in cases:
             with self.subTest(name):
                 self.assertEqual(translate(name), korean)
+
+    def test_찾은_음식을_한국어로_옮긴다(self):
+        cases = [("油そば", "아부라소바"), ("寿司", "초밥"), ("味噌ラーメン", "된장 라멘"), ("라멘", "라멘"),
+                 ("カフェ デザート", "카페"), ("エチオピア料理", None)]
+        for food, korean in cases:
+            with self.subTest(food):
+                self.assertEqual(food_name(food), korean)
+
+    def test_음식_이름의_오타를_고친다(self):
+        cases = [
+            ("츠케멸 메뉴 있음", "つけ麺と煮干し", "츠케멘 메뉴 있음"),
+            ("닭꼬치와 마사시 등", "馬刺しが人気", "닭꼬치와 말고기 육회 등"),
+            ("회 3점 모둥", "刺身三種盛り", "회 3점 모둠"),
+            ("츠케멸 메뉴 있음", "ラーメン", "츠케멸 메뉴 있음"),  # 근거가 없으면 두고
+            ("마사시의 라멘", "店主マサシ", "마사시의 라멘"),
+            ("연어와 참치", "いくら丼", "연어와 참치"),  # 조사는 오타가 아니다
+            ("츠케멘과 고등어", "つけ麺 さば", "츠케멘과 고등어"),
+        ]
+        for text, source, expected in cases:
+            with self.subTest(text, source=source):
+                self.assertEqual(fix_typos(text, source), expected)
 
     def test_깨진_번역은_보여주지_않는다(self):
         menus = [{"name": "濃厚そば", "korean": "쌌쓤한 소바"}]
@@ -81,6 +138,14 @@ class CardTest(unittest.TestCase):
         reply = self.chat(call("write_cards", cards=cards, question="어느 쪽?"))["reply"]
         self.assertNotIn("미슐랭", reply)
         self.assertIn("(1) 진한 간장 양념의 아부라소바 전문점", reply)
+
+    def test_쓸_말이_없으면_코드가_아는_정보로_채운다(self):
+        empty = {"fits_food": True, "point": "미슐랭 선정"}
+        cards = [{**empty, "no": 1}, {**empty, "no": 2}, {**empty, "no": 3}]
+        reply = self.chat(call("write_cards", cards=cards, question="어느 쪽?"))["reply"]
+        self.assertIn("(1) 다음 날 오전 4시까지 영업", reply)
+        self.assertNotIn("가짜", reply)  # 가게 이름만 나오지 않는다
+        self.assertRegex(reply, r"\(3\) .+")
 
     def test_거리를_비교한_이유는_뺀다(self):
         reply = self.chat(AIMessage("추천: 가 [1]\n- 가장 가까워요\n- 토핑이 많아요"))["reply"]

@@ -85,7 +85,9 @@ class MoveTest(unittest.TestCase):
 
     def test_찾기_전에는_조건이_없다(self):
         self.use(AIMessage("안녕하세요"))
-        self.assertIsNone(self.send("안녕")["searched"])
+        reply = self.send("안녕")
+        self.assertIsNone(reply["searched"])
+        self.assertIsNone(reply["food"])
 
     def test_옛_위치의_가게로는_카드를_쓰지_못한다(self):
         self.use(search(), move(), call("write_cards", cards=[CARDS[0]]), AIMessage("끝"))

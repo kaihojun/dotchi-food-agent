@@ -72,6 +72,18 @@ class NumberTest(unittest.TestCase):
         self.send("1번")
         self.assertIn("1번 = 가짜 아부라소바 본점 [1], 2번 = 가짜 골목 소바 [2]", self.heard())
 
+    def test_지난_카드를_보며_말하면_그_카드의_번호로_안다(self):
+        self.use(AIMessage("추천: 가짜 아부라소바 본점 [1]\n다른 후보: 가짜 골목 소바 [2]"),
+                 AIMessage("선택: 가짜 새내기 멘 [3]"), AIMessage("네."))
+        self.send("유명한 곳은?")
+        viewing = ["fake-place-3", "fake-place-2"]  # 처음 나온 카드의 1번, 2번
+        result = agent.chat(self.thread, "1번으로 할게요", PIN, 500, viewing=viewing)
+        self.assertIn("1번(가짜 새내기 멘 [3])으로", self.heard())
+        self.assertEqual([(p["name"], p["number"]) for p in result["places"]], [("가짜 새내기 멘", 1)])
+        # 모르는 가게가 섞여 있으면 마지막 답변의 번호를 쓴다
+        agent.chat(self.thread, "1번은?", PIN, 500, viewing=["모르는 가게"])
+        self.assertIn("1번(가짜 새내기 멘 [3])은?", self.heard())
+
     def test_핀을_옮긴_뒤_고른_가게의_거리는_새_핀에서_잰다(self):
         first = self.use(AIMessage("선택: 가짜 골목 소바 [2]"))
         pin = {"lat": PIN["lat"] + 0.01, "lng": PIN["lng"]}  # 북쪽으로 약 1.1km

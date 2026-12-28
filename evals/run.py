@@ -73,9 +73,12 @@ def play(case: Case) -> dict:
         result = send(case.first)
         answered = False
         while len(turns) < 6:
-            if result["choices"]:
+            choices = result["choices"] or {}
+            if "groups" in choices:
                 label = agent.GROUP_LABELS[case.group]
                 result = send(label, {"group": case.group, "open_only": False})
+            elif choices and not choices["more"]:  # 좁히는 질문. 취향은 카드를 본 뒤에 말한다
+                result = send("상관없어요, 골라 주세요", {"option": 0})
             elif ending(result) or not result["places"] or answered:
                 break
             elif case.taste:

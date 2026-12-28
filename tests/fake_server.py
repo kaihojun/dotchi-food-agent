@@ -10,9 +10,11 @@ import uvicorn
 
 import agent
 from main import app
-from tests.fake import DemoLLM, fake_places
+from tests.fake import DemoLLM, fake_places, far_places, many_places
 
-agent.find_places = fake_places
+# 초밥은 가게가 많아서 좁히는 질문을, 돈카츠는 가까운 곳이 적어서 반경을 넓히는 것을 볼 수 있다
+STORES = {"寿司": many_places, "とんかつ": far_places}
+agent.find_places = lambda food, *args: STORES.get(food, fake_places)()
 
 
 class SlowLLM(DemoLLM):

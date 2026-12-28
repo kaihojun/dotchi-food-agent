@@ -29,10 +29,11 @@ class Pin(BaseModel):
 
 
 class Choice(BaseModel):
-    """첫 질문에서 누른 버튼"""
+    """질문에서 누른 버튼. 첫 질문이면 group, 좁히는 질문이면 option이 온다"""
 
-    group: Literal["인기", "숨은", "전체"]
+    group: Literal["인기", "숨은", "전체"] | None = None
     open_only: bool = False
+    option: int | None = Field(default=None, ge=0, le=10)  # 선택지의 id. 0은 "골라 주세요"
 
 
 class ChatRequest(BaseModel):
@@ -44,6 +45,8 @@ class ChatRequest(BaseModel):
     pin: Pin
     radius: int = Field(gt=0, le=2000)
     choice: Choice | None = None
+    # 지난 카드를 지도에서 보며 번호로 말할 때, 화면 번호 순서대로 적은 가게 ID
+    viewing: list[Annotated[str, StringConstraints(max_length=300)]] = Field(default=[], max_length=20)
 
 
 @app.post("/chat")
@@ -55,6 +58,7 @@ def chat_api(request: ChatRequest):
             request.pin.model_dump(),
             request.radius,
             request.choice.model_dump() if request.choice else None,
+            request.viewing,
         )
     except Exception:
         logging.exception("agent 실행 실패")

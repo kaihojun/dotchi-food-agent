@@ -88,19 +88,19 @@ class GroupTest(unittest.TestCase):
         self.send("인기 가게", {"group": "인기", "open_only": True})
         self.assertIn("지금 영업 중인 곳만\n비교할 수 있는 후보: [1]", llm.received[2][-1].text)
 
-    def test_둘_다_상관없으면_두_그룹을_섞는다(self):
+    def test_네_곳_이하면_모두_보여준다(self):
         llm = self.use(
             search(), call("ask_group"),
-            call("write_cards", cards=CARDS[1:]),  # 숨은 가게만 골랐다
-            call("write_cards", cards=CARDS[:2]),
-            AIMessage("[1] [2]"),
+            call("write_cards", cards=CARDS[1:]),  # 1번을 빠뜨렸다
+            call("write_cards", cards=CARDS),
+            AIMessage("[1] [2] [3]"),
         )
         self.send()
         result = self.send("둘 다 상관없어요", {"group": "전체", "open_only": False})
-        self.assertIn("비교할 수 있는 후보: [1, 2, 3]\n인기 가게와 숨은 가게를", llm.received[2][-1].text)
-        self.assertIn("거절: 인기 가게가 빠졌다", llm.received[3][-1].text)
+        self.assertIn("비교할 수 있는 후보: [1, 2, 3]\n빼지 말고 모두", llm.received[2][-1].text)
+        self.assertIn("거절: [1]번이 빠졌다", llm.received[3][-1].text)
         self.assertIn("카드 저장", llm.received[4][-1].text)
-        self.assertEqual(len(result["places"]), 2)
+        self.assertEqual(len(result["places"]), 3)
 
     def test_둘_다에서_영업_중만_고르면_남은_그룹만_쓴다(self):
         llm = self.use(
@@ -115,8 +115,21 @@ class GroupTest(unittest.TestCase):
     def test_글로_답하면_그대로_AI에게_전한다(self):
         llm = self.use(search(), call("ask_group"), AIMessage("끝"))
         self.send()
-        self.send("둘 다 보여줘")
-        self.assertIn("글로 답했다: 둘 다 보여줘", llm.received[2][-1].text)
+        self.send("둘 다 좋은데 줄 안 서는 곳")
+        self.assertIn("글로 답했다: 둘 다 좋은데 줄 안 서는 곳", llm.received[2][-1].text)
+
+    def test_버튼과_같은_말은_버튼으로_다룬다(self):
+        choices = {"groups": [], "show_open_only": True}
+        cases = [
+            ("인기 가게로 보여줘", "인기"), ("유명한 곳이 좋아요", "인기"), ("숨은 가게!", "숨은"),
+            ("둘 다 상관없어", "전체"), ("둘 다 보여줘", "전체"), ("아무거나 좋아요", "전체"),
+            ("인기 가게 말고 숨은 가게", None), ("인기 가게는 몇 시까지 해?", None),
+            ("인기 있는 카페로 찾아줘", None), ("예약되는 숨은 가게", None), ("좋아", None),
+        ]
+        for message, group in cases:
+            with self.subTest(message):
+                choice = agent.read_button(message, choices)
+                self.assertEqual(choice and choice["group"], group)
 
     def test_핀을_옮긴_뒤의_버튼은_글로_다룬다(self):
         llm = self.use(search(), call("ask_group"), AIMessage("끝"))
