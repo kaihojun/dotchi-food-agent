@@ -8,6 +8,7 @@ from fastapi.testclient import TestClient
 from langchain_core.messages import AIMessage
 
 import agent
+from limits import DailyUsage
 from main import app
 from tests.fake import CARDS, DemoLLM, ScriptedLLM, call, fake_places
 
@@ -90,6 +91,10 @@ class VisitTest(unittest.TestCase):
 
     def test_서버로_날짜를_주고받는다(self):
         self.replace("llm_with_tools", DemoLLM())
+        # 다른 테스트가 쓴 검색까지 세어 하루 한도에 걸리지 않게 한다
+        patcher = patch("main.USAGE", DailyUsage())
+        patcher.start()
+        self.addCleanup(patcher.stop)
         client = TestClient(app)
         body = {"thread_id": self.thread, "message": "먹고 싶어", "pin": PIN, "radius": 500}
         self.assertIsNone(client.post("/chat", json=body).json()["visit"])
