@@ -119,7 +119,7 @@ AI의 답은 매번 달라서 눈으로 몇 번 보는 것만으로는 좋아졌
 | 서버 | Python 3.13, FastAPI |
 | 화면 | Next.js 16, React 19, TypeScript, Tailwind CSS 4 |
 | 지도와 가게 | Google Maps Platform |
-| 시험 | unittest 155개, 가짜 구글·가짜 AI 서버, 평가표 |
+| 시험 | unittest 164개, 가짜 구글·가짜 AI 서버, 평가표 |
 
 ```
 agent.py       AI의 규칙, 도구, 대화 흐름, 답변 검사
@@ -127,6 +127,9 @@ places.py      구글 가게 검색
 hours.py       영업시간 계산
 words.py       어색한 말과 오타 고치기
 main.py        API 서버
+limits.py      하루 사용량 제한
+Dockerfile     서버 이미지 (화면은 frontend/Dockerfile)
+compose.yaml   서버와 화면을 한 번에 켜기
 evals/         평가표
 tests/         테스트와 가짜 서버
 frontend/      화면
@@ -184,6 +187,38 @@ venv\Scripts\python -m tests.fake_server
 ```powershell
 $env:NEXT_PUBLIC_FAKE_PLACES = "1"; npm --prefix frontend run dev
 ```
+
+### Docker로 한 번에 켜기
+
+키를 적은 뒤, 서버와 화면을 함께 켭니다.
+
+```powershell
+docker compose --env-file .env --env-file frontend/.env.local up -d --build
+```
+
+끌 때는 이 명령을 씁니다.
+
+```powershell
+docker compose --env-file .env --env-file frontend/.env.local down
+```
+
+서버 키는 이미지에 넣지 않고 켤 때 환경 변수로 넣습니다. 오늘 쓴 양은 `usage` 볼륨에 남아 상자를 새로 만들어도 이어집니다.
+
+### 배포할 때 바꾸는 값
+
+적지 않으면 괄호 안의 값을 씁니다. `NEXT_PUBLIC_API_URL`은 `frontend/.env.local`에, 나머지는 `.env`에 적습니다. Docker에서는 `USAGE_FILE`을 적지 않아도 됩니다.
+
+| 이름 | 뜻 |
+|---|---|
+| `ALLOWED_ORIGINS` | 서버를 쓸 수 있는 화면 주소. 여러 개면 쉼표로 나눔 (`http://localhost:3000`) |
+| `DAILY_AI_USD` | 하루 AI 요금 한도, 달러 (`0.5`) |
+| `DAILY_SEARCHES` | 하루 구글 검색 한도 (`140`) |
+| `DAILY_PER_VISITOR` | 방문자 한 명이 하루에 보낼 수 있는 메시지 (`30`) |
+| `USAGE_FILE` | 오늘 쓴 양을 적는 파일. 서버를 다시 켜도 이어서 셈 (`usage.json`) |
+| `NEXT_PUBLIC_API_URL` | 화면이 부르는 서버 주소. 화면을 빌드하기 전에 적음 (`http://127.0.0.1:8000`, Docker는 `http://localhost:8000`) |
+| `BIND`, `WEB_PORT` | Docker에서만 씀. 바깥에 열려면 `0.0.0.0`, 화면 포트 (`127.0.0.1`, `3000`) |
+
+한도를 넘으면 AI를 부르지 않고 화면에 이유를 알립니다. 한국 시각 자정에 다시 0부터 셉니다. 서버는 프로세스 하나로 켜야 맞게 셉니다.
 
 ### 테스트와 평가표
 

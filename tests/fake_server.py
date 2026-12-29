@@ -3,10 +3,13 @@
 실행: venv\\Scripts\\python -m tests.fake_server
       venv\\Scripts\\python -m tests.fake_server --slow   기다리는 화면을 볼 때 (AI를 부를 때마다 3초)
 """
+import os
 import sys
 import time
 
 import uvicorn
+
+os.environ["USAGE_FILE"] = ""  # 가짜로 쓴 양을 실제 사용량에 더하지 않는다
 
 import agent
 from main import app

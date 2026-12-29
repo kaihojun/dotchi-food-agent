@@ -21,13 +21,13 @@ from pydantic import BaseModel, Field
 import agent
 from evals.questions import CASES, SHINJUKU, Case
 from evals.stores import FAKE_CASES, fake_search
+from limits import ai_cost
 
 REPORT = Path(__file__).parent / "report.md"
 RADIUS = 500
 WORKERS = 10  # 대화끼리 독립이라 함께 돌린다
 JUDGE_MODEL = "claude-sonnet-5-6"
-# 100만 토큰당 달러 (2026-12 기준). 캐시 읽기, 캐시 쓰기, 새 입력, 출력
-AGENT_PRICE = {"read": 0.01, "write": 0.125, "input": 0.10, "output": 0.50}
+# 100만 토큰당 달러 (2026-12 기준). 답변의 요금은 limits.py에서 계산한다
 JUDGE_PRICE = {"input": 2.0, "output": 10.0}
 CHECKS = {
     "shape": "대화 완료", "asked": "요청대로", "grounded": "지어내지 않음", "natural": "자연스러운 한국어",
@@ -116,15 +116,7 @@ def usage(messages: list) -> dict:
         if message.type != "ai" or not message.usage_metadata:
             continue
         calls += 1
-        details = message.usage_metadata.get("input_token_details", {})
-        read, write = details.get("cache_read") or 0, details.get("cache_creation") or 0
-        write += details.get("ephemeral_5m_input_tokens") or 0
-        fresh = message.usage_metadata["input_tokens"] - read - write
-        output = message.usage_metadata["output_tokens"]
-        cost += (
-            read * AGENT_PRICE["read"] + write * AGENT_PRICE["write"]
-            + fresh * AGENT_PRICE["input"] + output * AGENT_PRICE["output"]
-        ) / 1_000_000
+        cost += ai_cost(message.usage_metadata)
     google = sum(
         message.type == "tool" and message.name in ("search_restaurants", "move_pin")
         and "까지" not in message.text.split("\n")[0]  # 횟수 제한으로 거절되면 부르지 않는다
