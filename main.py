@@ -1,25 +1,37 @@
 import logging
 import os
+from contextlib import asynccontextmanager
 from datetime import date
 from typing import Annotated, Literal
 
-import httpx
 from dotenv import load_dotenv
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field, StringConstraints
 
 from agent import chat, hours_on
+from limits import USAGE, LimitReached
 
 load_dotenv()
 logging.basicConfig()  # agent의 단계별 시간이 서버 기록에 나오게 한다
-API_KEY = os.environ["GOOGLE_MAPS_API_KEY"]
-URL = "https://mapstools.googleapis.com/v1:searchText"
+# 화면을 여는 주소. 배포하면 그 주소를 쉼표로 이어 적는다
+ORIGINS = [
+    origin.strip().rstrip("/")
+    for origin in os.getenv("ALLOWED_ORIGINS", "http://localhost:3000").split(",") if origin.strip()
+]
 
-app = FastAPI()
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    if path := os.getenv("USAGE_FILE", "usage.json"):
+        USAGE.open(path)
+    yield
+
+
+app = FastAPI(lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=ORIGINS,
     allow_methods=["*"],
     allow_headers=["*"],
 )
@@ -52,7 +64,11 @@ class ChatRequest(BaseModel):
 
 
 @app.post("/chat")
-def chat_api(request: ChatRequest):
+def chat_api(request: ChatRequest, http: Request):
+    try:
+        USAGE.start_message(http.client.host if http.client else "")
+    except LimitReached as reached:
+        raise HTTPException(status_code=429, detail=str(reached))
     try:
         return chat(
             request.thread_id,
@@ -78,14 +94,3 @@ def hours_api(request: HoursRequest):
     if result is None:
         raise HTTPException(status_code=404, detail="대화를 찾을 수 없습니다.")
     return result
-
-
-@app.get("/search")
-def search(area: str, food: str):
-    response = httpx.post(
-        URL,
-        headers={"X-Goog-Api-Key": API_KEY},
-        json={"textQuery": f"{area} {food}", "languageCode": "ko"},
-        timeout=30,
-    )
-    return response.json()

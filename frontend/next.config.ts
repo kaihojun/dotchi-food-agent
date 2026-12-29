@@ -1,7 +1,7 @@
 import type { NextConfig } from "next";
 
 const nextConfig: NextConfig = {
-  /* config options here */
+  output: "standalone", // Docker 상자에 필요한 파일만 모은다
   cacheComponents: true,
   partialPrefetching: true,
   turbopack: {

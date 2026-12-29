@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import type { Pin, Place } from "@/components/ChatPanel";
+import GoogleMapsName from "@/components/GoogleMapsName";
 import PlaceCard from "@/components/PlaceCard";
 import ReplyText from "@/components/ReplyText";
 import type { Decision } from "@/lib/reply";
@@ -107,7 +108,7 @@ function OtherPlace({ place, reasons, origin, selected, onSelect }: OtherProps) 
           rel="noreferrer"
           className="mt-1 inline-block text-xs text-muted underline underline-offset-2 hover:text-ink"
         >
-          Google Maps ↗
+          <GoogleMapsName /> ↗
         </a>
       </div>
       <button

@@ -29,6 +29,7 @@ import { VisitContext } from "@/components/VisitPicker";
 import Waiting from "@/components/Waiting";
 import { sameBasis, type Basis, type Searched } from "@/lib/basis";
 import type { Chat } from "@/lib/chats";
+import { newThreadId } from "@/lib/thread";
 import type { Visit } from "@/lib/visit";
 import {
   OTHER_PLACE,
@@ -38,7 +39,7 @@ import {
   type QuickReply,
 } from "@/lib/reply";
 
-const API_URL = "http://127.0.0.1:8000";
+const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://127.0.0.1:8000";
 const MAX_MESSAGE = 500; // main.py의 제한과 같게 둔다
 const MAX_CARDS = 4; // agent.py와 같게 둔다. 더 많으면 좁히는 질문이 나온다
 
@@ -254,7 +255,7 @@ export default function Conversation({
     round: Place[] = lastRound,
     retry = false,
   ) {
-    if (!threadId.current) threadId.current = crypto.randomUUID();
+    if (!threadId.current) threadId.current = newThreadId();
 
     // 실패하면 버튼을 다시 보여주기 위해 기억해 둔다
     const choices = messages.at(-1)?.choices;
@@ -282,6 +283,12 @@ export default function Conversation({
           viewing: round === lastRound ? [] : round.map((place) => place.id),
         }),
       });
+      if (response.status === 429) {
+        // 하루 사용량을 다 썼다. 다시 보내도 같으므로 버튼 없이 이유만 알린다
+        const { detail }: { detail: string } = await response.json();
+        addMessage({ role: "dotchi", text: detail, choices });
+        return;
+      }
       if (!response.ok) throw new Error(`서버 오류: ${response.status}`);
 
       const data: {
@@ -555,7 +562,7 @@ export default function Conversation({
 
       <form
         onSubmit={handleSubmit}
-        className="flex gap-2 border-t border-line bg-paper p-4"
+        className="flex gap-2 border-t border-line bg-paper px-4 pb-2 pt-4 max-md:pt-3"
       >
         <input
           value={input}

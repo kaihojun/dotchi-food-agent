@@ -1,0 +1,9 @@
+# 필요한 것만 골라 보낸다. 키가 든 .env가 상자에 들어가지 않게 한다
+*
+!requirements.txt
+!agent.py
+!hours.py
+!limits.py
+!main.py
+!places.py
+!words.py

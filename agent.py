@@ -19,6 +19,7 @@ from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
 from hours import date_label, describe, late_close, open_status, special_days, times_on
+from limits import USAGE
 from places import find_location, find_places
 from words import fix_typos, food_name, menu_words, translate, unknown_words
 
@@ -477,6 +478,7 @@ def move_pin(place: str, label: str, runtime: ToolRuntime) -> Command:
 
     if moves >= MAX_MOVES:
         return reply(f"거절: 메시지 하나에 핀은 {MAX_MOVES}번까지 옮긴다.")
+    USAGE.add_search()
     with timed("구글 위치 찾기"):
         found = find_location(place)
     if not found:
@@ -535,6 +537,7 @@ def search_restaurants(
     same_chain = 0
 
     nearby = []
+    USAGE.add_search()
     with timed(f"구글 검색 {radius_m}m"):
         results = find_places(food, pin, radius_m, category == "카페")
     for place in results:
@@ -1081,6 +1084,7 @@ def ask_ai(messages: list):
     for _ in range(2):
         with timed("AI") as notes:
             response = llm_with_tools.invoke(messages)
+            USAGE.add_ai(response.usage_metadata)
             notes.append(", ".join(call["name"] for call in response.tool_calls) or "답변")
             if response.usage_metadata:
                 notes.append(f"출력 {response.usage_metadata['output_tokens']}토큰")
