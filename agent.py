@@ -15,6 +15,7 @@ from langchain_core.tools import tool
 from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import START, MessagesState, StateGraph
 from langgraph.prebuilt import ToolNode, ToolRuntime, tools_condition
+from langgraph.prebuilt.tool_node import ToolInvocationError
 from langgraph.types import Command, interrupt
 from pydantic import BaseModel, Field
 
@@ -465,6 +466,12 @@ def judge(found: list[dict], radius_m: int, searches_left: int) -> str:
     return "\n".join(lines)
 
 
+def tool_message(text: str, runtime: ToolRuntime, error: Exception | None = None) -> ToolMessage:
+    """도구의 결과. 실패한 이유는 AI에게 보내지 않는 artifact에 남겨 평가표가 알아보게 한다."""
+    failed = {"status": "error", "artifact": repr(error)[:200]} if error else {}
+    return ToolMessage(text, tool_call_id=runtime.tool_call_id, **failed)
+
+
 @tool
 def move_pin(place: str, label: str, runtime: ToolRuntime) -> Command:
     """사용자가 핀과 다른 지역을 말했을 때 핀을 그곳으로 옮긴다. 옮긴 뒤 search_restaurants로 검색한다.
@@ -472,15 +479,22 @@ def move_pin(place: str, label: str, runtime: ToolRuntime) -> Command:
     label은 화면에 보여줄 한국어 이름이다. (예: 시부야역)"""
     moves = runtime.state.get("moves") or 0
 
-    def reply(text: str, **update) -> Command:
-        message = ToolMessage(text, tool_call_id=runtime.tool_call_id)
+    def reply(text: str, error: Exception | None = None, **update) -> Command:
+        message = tool_message(text, runtime, error)
         return Command(update={"moves": moves + 1, **update, "messages": [message]})
 
     if moves >= MAX_MOVES:
         return reply(f"거절: 메시지 하나에 핀은 {MAX_MOVES}번까지 옮긴다.")
     USAGE.add_search()
-    with timed("구글 위치 찾기"):
-        found = find_location(place)
+    try:
+        with timed("구글 위치 찾기"):
+            found = find_location(place)
+    except Exception as error:
+        logging.exception("구글 위치 찾기 실패")
+        return reply(
+            "실패: 지금은 위치를 찾을 수 없다. 핀은 그대로다. 다시 옮기지 말고, 잠시 후 다시 말해 달라고 알려라.",
+            error,
+        )
     if not found:
         return reply(f"거절: 일본에서 {place}을 찾지 못했다. 핀은 그대로다. ask_user로 어느 역 근처인지 물어라.")
     pin = {"lat": found["lat"], "lng": found["lng"]}
@@ -503,8 +517,8 @@ def search_restaurants(
     pin = state["pin"]
     searches = state.get("searches", 0)
 
-    def reply(text: str, **update) -> Command:
-        message = ToolMessage(text, tool_call_id=runtime.tool_call_id)
+    def reply(text: str, error: Exception | None = None, **update) -> Command:
+        message = tool_message(text, runtime, error)
         return Command(update={**update, "messages": [message]})
 
     if searches >= MAX_SEARCHES:
@@ -538,8 +552,16 @@ def search_restaurants(
 
     nearby = []
     USAGE.add_search()
-    with timed(f"구글 검색 {radius_m}m"):
-        results = find_places(food, pin, radius_m, category == "카페")
+    try:
+        with timed(f"구글 검색 {radius_m}m"):
+            results = find_places(food, pin, radius_m, category == "카페")
+    except Exception as error:
+        logging.exception("구글 검색 실패")
+        return reply(
+            "실패: 지금은 가게를 검색할 수 없다. 가게가 없다는 뜻이 아니다. 다시 검색하지 말고, "
+            "이미 찾은 후보가 있으면 그것으로 답하고, 없으면 잠시 후 다시 말해 달라고 알려라.",
+            error, searches=searches + 1,
+        )
     for place in results:
         distance = distance_m(pin, place)
         if distance > radius_m or place["id"] in found_ids:
@@ -1142,9 +1164,17 @@ def after_tools(state: State) -> str:
     return "ask_taste" if state.get("ask") else "agent"
 
 
+def tool_failed(error: Exception) -> str:
+    """도구에서 오류가 나도 결과를 남긴다. 결과 없는 도구 기록이 있으면 Claude가 그 대화를 계속 거부한다."""
+    if isinstance(error, ToolInvocationError):
+        return error.message  # 값을 잘못 넣었다. 무엇이 틀렸는지 알려줘야 AI가 고친다
+    logging.error("도구 실행 실패", exc_info=error)
+    return "실패: 도구에 문제가 생겼다. 같은 도구를 다시 부르지 말고, 잠시 후 다시 말해 달라고 알려라."
+
+
 builder = StateGraph(State)
 builder.add_node("agent", agent)
-builder.add_node("tools", ToolNode(tools))
+builder.add_node("tools", ToolNode(tools, handle_tool_errors=tool_failed))
 builder.add_edge(START, "agent")
 builder.add_conditional_edges("agent", tools_condition)
 builder.add_node("ask_taste", ask_taste)

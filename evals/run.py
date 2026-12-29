@@ -64,6 +64,9 @@ def play(case: Case) -> dict:
         nonlocal agent_pin
         start = time.perf_counter()
         result = agent.chat(thread, message, agent_pin, RADIUS, choice)
+        # 구글이 실패하면 앱은 사과하고 대화를 이어간다. AI의 점수에 섞이지 않게 여기서 멈춘다
+        if failure := google_failure(thread):
+            raise RuntimeError(failure)
         turns.append({"user": message, "seconds": time.perf_counter() - start, **result})
         if result["moved"]:
             agent_pin = {key: result["moved"][key] for key in ("lat", "lng")}
@@ -102,6 +105,12 @@ def play(case: Case) -> dict:
         "pin": agent_pin, "candidates": state.get("candidates", []),
         "cards": state.get("cards", {}), **usage(state.get("messages", [])),
     }
+
+
+def google_failure(thread: str) -> str | None:
+    """대화에서 구글을 부르다 실패했으면 그 이유."""
+    messages = agent.graph.get_state({"configurable": {"thread_id": thread}}).values["messages"]
+    return next((m.artifact for m in messages if m.type == "tool" and m.artifact), None)
 
 
 def ending(result: dict) -> str | None:

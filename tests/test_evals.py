@@ -7,7 +7,7 @@ from langchain_core.messages import AIMessage, ToolMessage
 import agent
 from evals import run as evals
 from evals.questions import CASES, Case
-from tests.fake import DemoLLM, fake_places
+from tests.fake import DemoLLM, ScriptedLLM, call, fake_places
 
 
 class EvalTest(unittest.TestCase):
@@ -53,6 +53,19 @@ class EvalTest(unittest.TestCase):
                 case = CASES[0]
                 with patch.object(evals, "check_shape", return_value=["오류"]):
                     self.assertIs(evals.evaluate(case)["scores"]["shape"], expected)
+
+    def test_검색이_한도에_걸린_대화는_채점하지_않는다(self):
+        def limited(*args):
+            raise RuntimeError("구글 검색 실패 429: 한도")
+
+        with patch.object(agent, "find_places", limited), self.assertLogs(level="ERROR"), \
+             patch.object(agent, "llm_with_tools", ScriptedLLM(
+                 call("search_restaurants", food="油そば", radius_m=500), AIMessage("잠시 후 다시 말해 주세요."))), \
+             patch.object(evals, "judge") as judge:
+            run = evals.evaluate(CASES[0])
+        judge.assert_not_called()
+        self.assertFalse(run["measured"])
+        self.assertIsNone(run["scores"]["shape"])
 
     def test_보고서에_가게_이름을_넣지_않는다(self):
         run = self.play(Case(1, "취향", "아부라소바", "매운 게 좋아"))
