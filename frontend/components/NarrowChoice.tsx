@@ -5,6 +5,10 @@ type Props = {
   onChoose: (text: string, choice?: Choice) => void;
 };
 
+/** "그 밖의 가게"처럼 이미 가게로 끝나면 "가게"를 두 번 붙이지 않는다. */
+const askMore = (label: string) =>
+  label.endsWith("가게") ? `${label}도 볼래요` : `${label} 가게도 볼래요`;
+
 /** 가게가 많을 때 특징으로 좁히는 버튼. 카드를 본 뒤에는 아직 안 본 선택지를 보여준다. */
 export default function NarrowChoice({ choices, onChoose }: Props) {
   const { options, more } = choices;
@@ -18,7 +22,7 @@ export default function NarrowChoice({ choices, onChoose }: Props) {
         <button
           key={id}
           onClick={() =>
-            onChoose(more ? `${label} 가게도 볼래요` : label, { option: id })
+            onChoose(more ? askMore(label) : label, { option: id })
           }
           className="rounded-xl border border-shu px-4 py-2 text-left font-bold text-shu-dark hover:bg-shu-soft"
         >
