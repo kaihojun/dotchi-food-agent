@@ -562,7 +562,7 @@ export default function Conversation({
 
       <form
         onSubmit={handleSubmit}
-        className="flex gap-2 border-t border-line bg-paper p-4"
+        className="flex gap-2 border-t border-line bg-paper px-4 pb-2 pt-4 max-md:pt-3"
       >
         <input
           value={input}

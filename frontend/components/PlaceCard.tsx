@@ -1,5 +1,6 @@
 import { useContext, useState } from "react";
 import type { Pin, Place } from "@/components/ChatPanel";
+import GoogleMapsName from "@/components/GoogleMapsName";
 import SaveNote from "@/components/SaveNote";
 import VisitPicker, { VisitContext } from "@/components/VisitPicker";
 import { directionsUrl } from "@/lib/directions";
@@ -268,9 +269,11 @@ export default function PlaceCard({
               href={link.url}
               target="_blank"
               rel="noreferrer"
-              className="inline-block whitespace-nowrap py-1.5 text-xs max-md:py-3 font-bold text-shu-dark underline underline-offset-4 hover:text-ink"
+              className={`inline-block whitespace-nowrap py-1.5 text-xs underline underline-offset-4 hover:text-ink max-md:py-3 ${
+                link.label === "Google Maps" ? "text-[#1f1f1f]" : "font-bold text-shu-dark"
+              }`}
             >
-              {link.label} ↗
+              {link.label === "Google Maps" ? <GoogleMapsName /> : link.label} ↗
             </a>
           </li>
         ))}

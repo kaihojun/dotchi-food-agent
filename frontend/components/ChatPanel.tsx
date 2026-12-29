@@ -5,6 +5,7 @@ import ChatTabs from "@/components/ChatTabs";
 import Conversation, { type ChatEvents } from "@/components/Conversation";
 import { Noren } from "@/components/Logo";
 import SavedList from "@/components/SavedList";
+import ServiceNotice from "@/components/ServiceNotice";
 import { canAddChat, type Chat } from "@/lib/chats";
 import { useSaved, type SavedPlace } from "@/lib/saved";
 
@@ -172,6 +173,8 @@ export default function ChatPanel({
           />
         ))}
       </div>
+
+      <ServiceNotice started={chats.some((chat) => chat.started)} />
     </section>
   );
 }
